@@ -7109,6 +7109,14 @@ input[type="range"]:hover {
 .gravity-word.opposite {
   --lyric-rgb: 255 140 168;
 }
+/* Songs with named singers keep each artist's colour, as the lyrics do. */
+.gravity-line.gravity-voiced .gravity-word .lyric-paint {
+  -webkit-text-fill-color: color-mix(
+    in srgb,
+    rgb(var(--gravity-voice-rgb)) 55%,
+    rgb(255 255 255)
+  );
+}
 .gravity-word:focus-visible {
   outline: 2px solid light-dark(#0009, #fff9);
   border-radius: 6px;

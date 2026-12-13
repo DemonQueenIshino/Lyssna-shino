@@ -43,6 +43,7 @@ import {
   type WindowMotion,
 } from "./space-gravity";
 import { windowPosition } from "./window-activity";
+import { resolveSongVoices } from "./voice-colors";
 import type { Line, Lyrics } from "./types";
 import { HighlighterWords, highlighterAnchors, nextMarkerStarts, type InkAnchor } from "./highlighter";
 import { frameDue } from "./frame-cap";
@@ -605,6 +606,7 @@ export function SpaceGravityLyrics({
   // The same lyrics can arrive again (cached, then fetched) when a song
   // comes back; only new words start the field over.
   const signature = useMemo(() => JSON.stringify(lyrics.lines), [lyrics]);
+  const voices = useMemo(() => resolveSongVoices(lyrics.lines), [lyrics]);
   const prepared = useMemo(
     () => prepareGravity(lyrics),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -984,11 +986,14 @@ export function SpaceGravityLyrics({
             // syllables, and the normal lyric styles apply to them.
             <div
               key={index}
-              className={`gravity-line lyric-line ${state} ${line.background ? "background-vocal" : ""}`}
+              className={`gravity-line lyric-line ${state} ${line.background ? "background-vocal" : ""} ${voices[index]?.lineRgb ? "gravity-voiced" : ""}`}
               data-line={index}
               style={
                 {
                   "--blur": `${reduceMotion ? 0 : lineBlur(distance)}px`,
+                  ...(voices[index]?.lineRgb && {
+                    "--gravity-voice-rgb": voices[index].lineRgb,
+                  }),
                 } as CSSProperties
               }
             >
