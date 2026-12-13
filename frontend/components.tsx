@@ -1718,7 +1718,9 @@ const SectionHeading = memo(function SectionHeading({
       <span>{line.section}</span>
       {singer && (
         <>
-          <span aria-hidden="true">·</span>
+          <span className="lyric-section-dot" aria-hidden="true">
+            ·
+          </span>
           <span className="lyric-section-singer">
             {voices?.length
               ? voices.map((voice, index) => (

@@ -4694,7 +4694,7 @@ test("section headings name each section and its singers above its first line", 
     "Chorus·Kai West, Kai West & Dante, Dante",
     "Bridge",
   ]);
-  await expect(headings.nth(1)).toHaveCSS("justify-content", "flex-end");
+  await expect(headings.nth(1)).toHaveCSS("text-align", "right");
   const chorusVoices = headings.nth(1).locator(".lyric-section-voice");
   await expect(chorusVoices).toHaveText([
     "Kai West",

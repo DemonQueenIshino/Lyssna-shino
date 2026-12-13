@@ -3907,10 +3907,9 @@ small {
   transform-origin: right center;
 }
 .lyric-section {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 0.45em;
+  display: block;
+  width: 100%;
+  text-align: left;
   margin-top: 0.9em;
   font-family: var(--lyric-font, inherit);
   font-size: max(13px, calc(var(--lyric-size) * 0.38));
@@ -3921,7 +3920,10 @@ small {
   transition: filter 0.5s cubic-bezier(0.61, 1, 0.88, 1);
 }
 .lyric-section.opposite {
-  justify-content: flex-end;
+  text-align: right;
+}
+.lyric-section-dot {
+  margin-inline: 0.45em;
 }
 .lyric-section-singer {
   color: rgb(255 255 255 / 0.65);
@@ -4035,6 +4037,20 @@ small {
 .lyric-line.active + .lyric-line.background-vocal .lyric-letter {
   will-change: transform;
 }
+/* Gecko snaps axis-aligned 2D scale/translate transforms to whole pixels at
+   100% DPI while words settle. A tiny rotation breaks axis alignment so
+   WebRender composites at subpixel precision without affecting Chromium. */
+@supports (-moz-appearance: none) {
+  .lyrics-display:not(.reduce-motion)
+    .lyric-line:is(.active, [data-settling])
+    :is(.lyric-syllable, .lyric-letter),
+  .lyrics-display:not(.reduce-motion)
+    .lyric-line.active
+    + .lyric-line.background-vocal
+    :is(.lyric-syllable, .lyric-letter) {
+    transform: rotate(0.01deg);
+  }
+}
 /* Avoid retaining one compositing layer per animated glyph over live video. */
 .application.macos
   .lyric-line:is(.active, [data-settling])
@@ -4050,6 +4066,10 @@ small {
 .application.macos .lyric-line {
   filter: none;
   transition: opacity 0.4s cubic-bezier(0.61, 1, 0.88, 1);
+}
+.application.macos .lyric-section {
+  filter: none;
+  transition: none;
 }
 .application.macos .lyric-line.has-voice {
   transition:
@@ -4194,8 +4214,8 @@ small {
   --glyph-bleed: 0.35em;
   /* Paint bleed must not intercept clicks on adjacent lyric rows. */
   pointer-events: none;
-  padding: 1em var(--glyph-bleed);
-  margin: -1em calc(-1 * var(--glyph-bleed));
+  padding: 0.4em var(--glyph-bleed);
+  margin: -0.4em calc(-1 * var(--glyph-bleed));
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
   /* Many fonts draw past each glyph's advance into the bleed: slanted
@@ -4874,8 +4894,12 @@ small {
   --line-gradient: 1;
   opacity: 1;
 }
+.static-lyrics .lyric-section {
+  --blur: 0px;
+}
 .reduce-motion .lyric-line,
-.reduce-motion .lyric-line.has-voice {
+.reduce-motion .lyric-line.has-voice,
+.reduce-motion .lyric-section {
   --blur: 0px !important;
   transition: none;
 }
@@ -7419,33 +7443,41 @@ input[type="range"]:hover {
 }
 
 /* Lyrics display options from Lyrics settings. */
-.lyrics-right .lyric-line {
+.lyrics-right .lyric-line,
+.lyrics-right .lyric-section {
   text-align: right;
   transform-origin: right center;
 }
-.lyrics-right .lyric-line.opposite {
+.lyrics-right .lyric-line.opposite,
+.lyrics-right .lyric-section.opposite {
   text-align: left;
   transform-origin: left center;
 }
-.lyrics-flip-duet .lyric-line {
+.lyrics-flip-duet .lyric-line,
+.lyrics-flip-duet .lyric-section {
   text-align: right;
   transform-origin: right center;
 }
-.lyrics-flip-duet .lyric-line.opposite {
+.lyrics-flip-duet .lyric-line.opposite,
+.lyrics-flip-duet .lyric-section.opposite {
   text-align: left;
   transform-origin: left center;
 }
-.lyrics-wide-duet.has-duet .lyric-line:not(.opposite) {
+.lyrics-wide-duet.has-duet .lyric-line:not(.opposite),
+.lyrics-wide-duet.has-duet .lyric-section:not(.opposite) {
   padding-right: 14%;
 }
-.lyrics-wide-duet.has-duet .lyric-line.opposite {
+.lyrics-wide-duet.has-duet .lyric-line.opposite,
+.lyrics-wide-duet.has-duet .lyric-section.opposite {
   padding-left: 14%;
 }
-.lyrics-flip-duet.lyrics-wide-duet.has-duet .lyric-line:not(.opposite) {
+.lyrics-flip-duet.lyrics-wide-duet.has-duet .lyric-line:not(.opposite),
+.lyrics-flip-duet.lyrics-wide-duet.has-duet .lyric-section:not(.opposite) {
   padding-right: 0;
   padding-left: 14%;
 }
-.lyrics-flip-duet.lyrics-wide-duet.has-duet .lyric-line.opposite {
+.lyrics-flip-duet.lyrics-wide-duet.has-duet .lyric-line.opposite,
+.lyrics-flip-duet.lyrics-wide-duet.has-duet .lyric-section.opposite {
   padding-left: 0;
   padding-right: 14%;
 }

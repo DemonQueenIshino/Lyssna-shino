@@ -434,8 +434,9 @@ impl Syllable {
         self.set(piece, 1, 1.0 + (pose.scale - 1.0) * calm);
         self.set(piece, 2, pose.lift * calm);
         if let Some((radius, opacity)) = glow {
-            self.set(piece, 3, 4.0 + radius * pose.glow * calm);
-            self.set(piece, 4, (pose.glow * opacity * calm).clamp(0.0, 100.0));
+            let strength = pose.glow.max(0.0);
+            self.set(piece, 3, 4.0 + radius * strength * calm);
+            self.set(piece, 4, (strength * opacity * calm).clamp(0.0, 100.0));
         }
     }
 

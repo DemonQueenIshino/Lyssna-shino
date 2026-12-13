@@ -22,24 +22,25 @@ interface Syllable {
   motion: engine.Syllable;
   pieces: Piece[];
 }
-const LAYERED_LINES = 4;
+const LAYERED_LINES = 8;
 /** Values per piece from the engine: fill, scale, lift, glow radius and
  * glow opacity. */
 const VALUES = 5;
-const STYLES = [
+const MOTION_STYLES = [
   "scale",
   "translate",
   "--gradient-position",
   "--gradient-ratio",
-  "--glow",
 ];
 function write(target: Piece, property: string, value: string) {
   if (target.written.get(property) === value) return;
   target.written.set(property, value);
   target.element.style.setProperty(property, value);
 }
-function clear(target: Piece) {
-  for (const property of STYLES) target.element.style.removeProperty(property);
+function clear(target: Piece, keepGlow = false) {
+  for (const property of MOTION_STYLES)
+    target.element.style.removeProperty(property);
+  if (!keepGlow) target.element.style.removeProperty("--glow");
   target.written.clear();
 }
 function show(target: Piece, values: Float64Array, at: number) {
@@ -58,7 +59,7 @@ function show(target: Piece, values: Float64Array, at: number) {
     write(
       target,
       "--glow",
-      `0 0 ${radius.toFixed(2)}px rgb(var(--voice-rgb, 255 255 255) / ${opacity.toFixed(1)}%)`,
+      `0 0 ${Math.max(4, radius).toFixed(2)}px rgb(var(--voice-rgb, 255 255 255) / ${opacity.toFixed(1)}%)`,
     );
 }
 
@@ -148,13 +149,17 @@ export class LyricAnimator {
     if (finished) this.layered.add(index);
     else this.unlayer(index);
     for (const syllable of syllables) {
-      syllable.pieces.forEach(clear);
+      for (const piece of syllable.pieces) clear(piece, finished);
       syllable.motion.free();
     }
     this.live.delete(index);
   }
   private unlayer(index: number) {
-    this.line(index)?.removeAttribute("data-settling");
+    const element = this.line(index);
+    element?.removeAttribute("data-settling");
+    element
+      ?.querySelectorAll<HTMLElement>(".lyric-syllable, .lyric-letter")
+      .forEach((node) => node.style.removeProperty("--glow"));
     this.layered.delete(index);
   }
   private dropOldLayers() {
