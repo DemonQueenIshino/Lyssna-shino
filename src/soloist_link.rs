@@ -897,8 +897,7 @@ impl Playback {
             measured_at: self.position.timestamp_ms,
             context: self
                 .context
-                .map(|context| context.uri)
-                .filter(|uri| !uri.is_empty()),
+                .and_then(|context| crate::native_remote::unwrap_soloist_context(&context.uri)),
             shuffle: self.options.shuffle,
             repeat: if self.options.repeat.is_empty() {
                 "off".into()
@@ -1169,5 +1168,23 @@ mod tests {
             vec![json!({"type":"command","command":"skip_next"})]
         );
         assert!(skips_to("spotify:track:z", &upcoming).is_empty());
+    }
+
+    #[test]
+    fn playback_state_unwraps_soloist_listed_context() {
+        let with_ctx: Playback = serde_json::from_value(json!({
+            "context": { "uri": "spotify:internal:lyssna:spotify:user:me:collection" }
+        }))
+        .unwrap();
+        assert_eq!(
+            with_ctx.state().context.as_deref(),
+            Some("spotify:user:me:collection")
+        );
+
+        let bare: Playback = serde_json::from_value(json!({
+            "context": { "uri": "spotify:internal:lyssna" }
+        }))
+        .unwrap();
+        assert_eq!(bare.state().context, None);
     }
 }

@@ -294,6 +294,76 @@ fn random_hex() -> Result<String> {
 /// between devices stay with each device; `None` for those.
 const LISTED_BEFORE: usize = 50;
 const LISTED_SONGS: usize = 1000;
+const SOLOIST_LIST_CONTEXT: &str = "spotify:internal:lyssna";
+
+/// Recovers the real Spotify context carried by a Soloist listed play, or
+/// `None` when the list had no backing context (such as search results).
+pub(crate) fn unwrap_soloist_context(uri: &str) -> Option<String> {
+    if let Some(rest) = uri.strip_prefix(SOLOIST_LIST_CONTEXT) {
+        rest.strip_prefix(':')
+            .filter(|inner| !inner.is_empty())
+            .map(str::to_owned)
+    } else {
+        (!uri.is_empty()).then(|| uri.to_owned())
+    }
+}
+
+/// Starts `uris[offset]` on Soloist in the list's own order (such as a Random
+/// sort or filtered playlist). Soloist ignores inline `pages` for real Spotify
+/// context URIs and drops an empty context URI; a `spotify:internal:` URI
+/// makes it play the inline `pages` in order as context tracks ("Next up")
+/// without touching "Next in queue", while carrying the real context URI back.
+pub(crate) fn soloist_listed_play(
+    uris: &[String],
+    offset: usize,
+    context: Option<&str>,
+    position_ms: u64,
+) -> Option<Value> {
+    let picked = uris.get(offset)?;
+    valid_track(picked).ok()?;
+    let mut playable = Vec::with_capacity(uris.len());
+    let mut picked_index = None;
+    for (index, uri) in uris.iter().enumerate() {
+        if index == offset {
+            picked_index = Some(playable.len());
+            playable.push(uri.as_str());
+        } else if valid_track(uri).is_ok() {
+            playable.push(uri.as_str());
+        }
+    }
+    let picked_index = picked_index?;
+    let start = picked_index.saturating_sub(LISTED_BEFORE);
+    let end = (start + LISTED_SONGS).min(playable.len());
+    let context_uri = match context.filter(|uri| {
+        uri.starts_with("spotify:") && uri.len() <= 512 && !uri.chars().any(char::is_control)
+    }) {
+        Some(real) => format!("{SOLOIST_LIST_CONTEXT}:{real}"),
+        None => SOLOIST_LIST_CONTEXT.to_owned(),
+    };
+    let mut options = json!({
+        "skip_to": {
+            "track_index": picked_index - start,
+            "track_uri": picked,
+        }
+    });
+    if position_ms > 0 {
+        options["seek_to"] = json!(position_ms);
+    }
+    let mut command = play_command(
+        json!({
+            "uri": context_uri,
+            "pages": [{
+                "tracks": playable[start..end]
+                    .iter()
+                    .map(|uri| json!({"uri": uri}))
+                    .collect::<Vec<_>>()
+            }]
+        }),
+        options,
+    );
+    command["logging_params"] = json!({});
+    Some(command)
+}
 
 pub(crate) fn jam_command(action: &PlayerAction) -> Option<Value> {
     let mut command = match action {
@@ -508,7 +578,7 @@ fn playback_from_state(
             "off"
         }
         .into(),
-        context: (!state.context_uri.is_empty()).then(|| state.context_uri.clone()),
+        context: unwrap_soloist_context(&state.context_uri),
         ad: None,
     }
 }
@@ -699,5 +769,62 @@ mod tests {
             Some(103_000)
         );
         assert_eq!(server_now_ms(local, None), local);
+    }
+
+    #[test]
+    fn soloist_listed_play_uses_internal_context_and_unwraps_real_context() {
+        let t0 = "spotify:track:0000000000000000000000";
+        let t1 = "spotify:track:0000000000000000000001";
+        let t2 = "spotify:track:0000000000000000000002";
+        let local = "spotify:local:artist:album:title:123";
+        let col = "spotify:user:me:collection";
+        let play = soloist_listed_play(
+            &[t0.into(), local.into(), t1.into(), t2.into()],
+            2,
+            Some(col),
+            42_000,
+        )
+        .unwrap();
+        assert_eq!(play["endpoint"], "play");
+        assert_eq!(play["context"]["uri"], format!("{SOLOIST_LIST_CONTEXT}:{col}"));
+        assert!(play["context"].get("url").is_none());
+        let tracks = play["context"]["pages"][0]["tracks"].as_array().unwrap();
+        assert_eq!(tracks.len(), 3);
+        assert_eq!(tracks[0]["uri"], t0);
+        assert_eq!(tracks[1]["uri"], t1);
+        assert_eq!(tracks[2]["uri"], t2);
+        assert_eq!(play["options"]["skip_to"]["track_index"], 1);
+        assert_eq!(play["options"]["skip_to"]["track_uri"], t1);
+        assert_eq!(play["options"]["seek_to"], 42_000);
+        assert_eq!(
+            unwrap_soloist_context(play["context"]["uri"].as_str().unwrap()),
+            Some(col.to_owned())
+        );
+
+        let bare = soloist_listed_play(&[t0.into(), t1.into()], 0, None, 0).unwrap();
+        assert_eq!(bare["context"]["uri"], SOLOIST_LIST_CONTEXT);
+        assert!(bare["options"].get("seek_to").is_none());
+        assert_eq!(
+            unwrap_soloist_context(bare["context"]["uri"].as_str().unwrap()),
+            None
+        );
+        assert_eq!(
+            unwrap_soloist_context("spotify:playlist:abc"),
+            Some("spotify:playlist:abc".to_owned())
+        );
+        assert_eq!(unwrap_soloist_context(""), None);
+    }
+
+    #[test]
+    fn soloist_listed_play_windows_long_lists_around_picked_track() {
+        let uris: Vec<String> = (0..3000)
+            .map(|index| format!("spotify:track:{index:022}"))
+            .collect();
+        let play = soloist_listed_play(&uris, 1500, None, 0).unwrap();
+        let tracks = play["context"]["pages"][0]["tracks"].as_array().unwrap();
+        assert_eq!(tracks.len(), LISTED_SONGS);
+        let index = play["options"]["skip_to"]["track_index"].as_u64().unwrap() as usize;
+        assert_eq!(index, LISTED_BEFORE);
+        assert_eq!(tracks[index]["uri"], uris[1500]);
     }
 }

@@ -5791,11 +5791,6 @@ fn player(
             None
         };
         if let Some(start) = soloist_list {
-            // Soloist's own `play`, and Connect lists without a context,
-            // start songs from its "Next in queue" instead of the pick. A
-            // play inside the list's real context, in its shown order, as
-            // Spotify's apps send it, starts the pick and plays on through
-            // the list.
             let context = match &action {
                 PlayerAction::PlayUris { context, .. } => context.clone().or_else(|| {
                     (request.context.as_deref() == Some(LIKED_SONGS))
@@ -5803,12 +5798,24 @@ fn player(
                         .flatten()
                         .map(|profile| format!("spotify:user:{}:collection", profile.id))
                 }),
+                PlayerAction::Resume { context, .. } => context.clone(),
                 _ => None,
             };
-            let listed = match (&action, context) {
-                (PlayerAction::PlayUris { uris, offset, .. }, Some(context)) => {
-                    crate::native_remote::listed_play(uris, *offset, &context, 0)
+            let listed = match &action {
+                PlayerAction::PlayUris { uris, offset, .. } => {
+                    crate::native_remote::soloist_listed_play(uris, *offset, context.as_deref(), 0)
                 }
+                PlayerAction::Resume {
+                    uris,
+                    offset,
+                    position_ms,
+                    ..
+                } => crate::native_remote::soloist_listed_play(
+                    uris,
+                    *offset,
+                    context.as_deref(),
+                    *position_ms,
+                ),
                 _ => None,
             };
             let device = lock(&state.0.soloist_device)?.clone().or_else(|| {
