@@ -151,6 +151,13 @@ enum LinkCommand {
     CancelList,
 }
 
+struct Waking {
+    start: ListStart,
+    asked: Instant,
+    active_since: Option<Instant>,
+    resumed: bool,
+}
+
 struct PendingList {
     start: ListStart,
     sent_at: Instant,
@@ -377,12 +384,23 @@ fn run(
     }
     let mut playing: Option<String> = None;
     let mut pending_list: Option<PendingList> = None;
-    // Soloist woken by `activate` resumes its own last queue and drops a
-    // `play` sent before it reports itself active.
-    let mut waking: Option<(ListStart, Instant)> = None;
+    // Soloist woken by `activate` takes seconds, then resumes its own last
+    // song and drops any `play` sent meanwhile. The song is asked for once
+    // Soloist has started that, or has sat active without playing a while.
+    let mut waking: Option<Waking> = None;
     while !stop.load(Ordering::Acquire) {
-        if let Some((start, _)) = waking.take_if(|(_, asked)| {
-            flags.active.load(Ordering::Acquire) || asked.elapsed() > Duration::from_secs(3)
+        if let Some(wake) = waking.as_mut()
+            && wake.active_since.is_none()
+            && flags.active.load(Ordering::Acquire)
+        {
+            wake.active_since = Some(Instant::now());
+        }
+        if let Some(Waking { start, .. }) = waking.take_if(|wake| {
+            wake.resumed
+                || wake
+                    .active_since
+                    .is_some_and(|since| since.elapsed() > Duration::from_millis(1500))
+                || wake.asked.elapsed() > Duration::from_secs(10)
         }) {
             let message = command("play", json!({"uri": start.uri}));
             if socket.send(Message::text(message.to_string())).is_err() {
@@ -423,7 +441,12 @@ fn run(
                         {
                             return;
                         }
-                        waking = Some((start, Instant::now()));
+                        waking = Some(Waking {
+                            start,
+                            asked: Instant::now(),
+                            active_since: None,
+                            resumed: false,
+                        });
                         continue;
                     }
                     waking = None;
@@ -479,6 +502,12 @@ fn run(
                             let uri = state.track.as_ref().map(|track| track.uri.clone());
                             if state.active
                                 && state.playing
+                                && let Some(wake) = waking.as_mut()
+                            {
+                                wake.resumed = true;
+                            }
+                            if state.active
+                                && state.playing
                                 && let Some(pending) = pending_list.take_if(|pending| {
                                     uri.as_ref() == Some(&pending.start.uri)
                                         && (state.measured_at == 0
@@ -492,12 +521,18 @@ fn run(
                                 }
                             }
                             if uri != playing {
-                                playing = uri;
+                                playing = uri.clone();
                                 if socket.send(Message::text(ask_queue.to_string())).is_err() {
                                     return;
                                 }
                             }
-                            on_state(state);
+                            let starting = waking
+                                .as_ref()
+                                .map(|wake| &wake.start)
+                                .or(pending_list.as_ref().map(|pending| &pending.start));
+                            if starting.is_none_or(|start| uri.as_ref() == Some(&start.uri)) {
+                                on_state(state);
+                            }
                         }
                     }
                     Some("queue_changed") => {
