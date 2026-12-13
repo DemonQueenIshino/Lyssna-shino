@@ -1287,7 +1287,13 @@ export function LyricsDisplay({
         <div className="lyric-spacer" />
         {gaps.has(-1) && waitingDots(gaps.get(-1)!)}
         {lyrics.lines.map((line, index) => {
-          const playing = active.includes(index);
+          // Early scroll starts a line early but a word-synced one stays lit
+          // until its last word is sung, or that word moves in a faded line.
+          const playing =
+            active.includes(index) ||
+            (line.words.length > 0 &&
+              line.start_ms <= scrollTime &&
+              lyricTime < song.vocalEnd(index));
           const past = !playing && scrollTime >= song.vocalEnd(index);
           const distance = Math.abs(index - primary);
           const voice = songVoices?.[index];
