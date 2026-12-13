@@ -17,9 +17,14 @@ const audio = new Audio(demoAsset(DEMO.audio.file));
 audio.preload = "auto";
 audio.loop = false;
 audio.muted = true;
-audio.volume = 0;
-
-let volume = 0;
+// Same level the website's clip used: the clip is mastered loud, and the
+// slider spans a fifth of full volume, so 75% plays at 15%.
+const gain = (percent: number) => (percent / 100) * 0.2;
+let volume = 75;
+audio.volume = gain(volume);
+// Browsers start pages silent until the visitor interacts; until then the
+// song plays muted and the player shows it muted.
+let silenced = true;
 let playing = false;
 let shuffle = false;
 let repeat = "off";
@@ -54,7 +59,7 @@ function playback(): Playback {
       id: "demo",
       name: "Lyssna",
       is_active: true,
-      volume_percent: volume,
+      volume_percent: silenced ? 0 : volume,
       kind: "computer",
     },
   };
@@ -83,11 +88,21 @@ function setPlaying(on: boolean) {
   playing = on;
   if (on) {
     audio.currentTime = (position - DEMO.audio.from_ms) / 1000;
-    void audio.play().catch(() => {
-      // Sound needs a click first; the song still runs silently.
-      audio.muted = true;
-      void audio.play().catch(() => undefined);
-    });
+    audio.muted = volume === 0;
+    void audio.play().then(
+      () => {
+        if (silenced && !audio.muted) {
+          silenced = false;
+          report();
+        }
+      },
+      () => {
+        silenced = true;
+        audio.muted = true;
+        void audio.play().catch(() => undefined);
+        report();
+      },
+    );
   } else {
     position = now();
     audio.pause();
@@ -95,11 +110,26 @@ function setPlaying(on: boolean) {
   report();
 }
 
+async function unsilence() {
+  if (!silenced || !playing || volume === 0) return;
+  audio.muted = false;
+  try {
+    await audio.play();
+    // Chrome pauses rather than rejects when unmuting without permission.
+    if (audio.paused) throw new Error("blocked");
+  } catch {
+    audio.muted = true;
+    void audio.play().catch(() => undefined);
+    return;
+  }
+  silenced = false;
+  report();
+}
+
 function setVolume(percent: number) {
   volume = Math.max(0, Math.min(100, percent));
-  // The clip is mastered loud and the app unmutes to 70%, so the slider
-  // spans a fifth of full volume: 70% plays at 14%.
-  audio.volume = (volume / 100) * 0.2;
+  silenced = false;
+  audio.volume = gain(volume);
   audio.muted = volume === 0;
   if (playing && audio.paused) void audio.play().catch(() => undefined);
   report();
@@ -200,7 +230,11 @@ async function invoke(command: string, args: any = {}) {
         emit({ type: "canvas", uri: track.uri, url: DEMO.canvas });
         for (const artist of DEMO.artists)
           if (artist.id && DEMO.about[artist.id])
-            emit({ type: "artist_about", id: artist.id, about: DEMO.about[artist.id] });
+            emit({
+              type: "artist_about",
+              id: artist.id,
+              about: DEMO.about[artist.id],
+            });
         emit({ type: "saved_many", items: { [track.uri]: saved } });
         setPlaying(true);
       }, 0);
@@ -238,6 +272,7 @@ let heldPlaying = false;
 window.addEventListener("message", (event) => {
   if (event.source !== window.parent || event.data?.type !== "lyssna-demo")
     return;
+  if (event.data.gesture) void unsilence();
   if (event.data.visible === false && playing) {
     heldPlaying = true;
     setPlaying(false);
@@ -246,6 +281,9 @@ window.addEventListener("message", (event) => {
     setPlaying(true);
   }
 });
+
+for (const type of ["pointerdown", "keydown"])
+  window.addEventListener(type, () => void unsilence(), { capture: true });
 
 const host = window as any;
 host.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
