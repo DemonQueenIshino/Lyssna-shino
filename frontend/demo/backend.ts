@@ -20,10 +20,9 @@ const audio = new Audio(demoAsset(DEMO.audio.file));
 audio.preload = "auto";
 audio.loop = false;
 audio.muted = true;
-// Same level the website's clip used: the clip is mastered loud, and the
-// slider spans a fifth of full volume, so 75% plays at 15%.
+// The clip is mastered loud, so the slider spans a fifth of full volume.
 const gain = (percent: number) => (percent / 100) * 0.2;
-let volume = 75;
+let volume = 30;
 audio.volume = gain(volume);
 let output: { context: AudioContext; level: GainNode; analyser: AnalyserNode; bins: Float32Array<ArrayBuffer> } | undefined;
 
