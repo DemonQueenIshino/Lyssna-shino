@@ -5798,10 +5798,14 @@ fn player(
             None
         };
         if let Some(start) = soloist_list {
+            let link = lock(&state.0.soloist_link)?;
+            // An idle Soloist woken over its link plays some other song of
+            // its choosing; Connect starts the pick, and the link queues the
+            // rest once it plays.
             if snapshot.soloist == Some(crate::soloist::Status::Ready)
-                && lock(&state.0.soloist_link)?
+                && link
                     .as_ref()
-                    .is_some_and(|link| link.start_list(&start))
+                    .is_some_and(|link| link.active() && link.start_list(&start))
             {
                 native::diagnostic(&format!(
                     "starting picked list through Soloist's local link at {}",
@@ -5809,9 +5813,17 @@ fn player(
                 ));
                 return Ok(());
             }
-            native::diagnostic(
-                "Soloist link unavailable; starting the picked track through Connect",
-            );
+            let expected = link.as_ref().is_some_and(|link| link.expect_list(&start));
+            drop(link);
+            native::diagnostic(&format!(
+                "starting {} through Connect{}",
+                start.uri(),
+                if expected {
+                    "; Soloist queues the rest"
+                } else {
+                    ""
+                }
+            ));
             action = start.connect_fallback();
         } else if matches!(
             action,

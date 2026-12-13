@@ -148,14 +148,8 @@ pub struct Link {
 enum LinkCommand {
     Control(Value),
     StartList(ListStart),
+    ExpectList(ListStart),
     CancelList,
-}
-
-struct Waking {
-    start: ListStart,
-    asked: Instant,
-    active_since: Option<Instant>,
-    resumed: bool,
 }
 
 struct PendingList {
@@ -250,6 +244,16 @@ impl Link {
             && self
                 .commands
                 .send(LinkCommand::StartList(start.clone()))
+                .is_ok()
+    }
+
+    /// Queues the rest of a list once the pick, started over Connect,
+    /// shows up playing.
+    pub fn expect_list(&self, start: &ListStart) -> bool {
+        self.live()
+            && self
+                .commands
+                .send(LinkCommand::ExpectList(start.clone()))
                 .is_ok()
     }
 
@@ -384,34 +388,7 @@ fn run(
     }
     let mut playing: Option<String> = None;
     let mut pending_list: Option<PendingList> = None;
-    // Soloist woken by `activate` takes seconds, then resumes its own last
-    // song and drops any `play` sent meanwhile. The song is asked for once
-    // Soloist has started that, or has sat active without playing a while.
-    let mut waking: Option<Waking> = None;
     while !stop.load(Ordering::Acquire) {
-        if let Some(wake) = waking.as_mut()
-            && wake.active_since.is_none()
-            && flags.active.load(Ordering::Acquire)
-        {
-            wake.active_since = Some(Instant::now());
-        }
-        if let Some(Waking { start, .. }) = waking.take_if(|wake| {
-            wake.resumed
-                || wake
-                    .active_since
-                    .is_some_and(|since| since.elapsed() > Duration::from_millis(1500))
-                || wake.asked.elapsed() > Duration::from_secs(10)
-        }) {
-            let message = command("play", json!({"uri": start.uri}));
-            if socket.send(Message::text(message.to_string())).is_err() {
-                return;
-            }
-            pending_list = Some(PendingList {
-                start,
-                sent_at: Instant::now(),
-                sent_ms: unix_ms(),
-            });
-        }
         while let Ok(request) = commands.try_recv() {
             let outgoing = match request {
                 LinkCommand::Control(message) => {
@@ -428,28 +405,10 @@ fn run(
                         )
                     ) {
                         pending_list = None;
-                        waking = None;
                     }
                     message
                 }
                 LinkCommand::StartList(start) => {
-                    pending_list = None;
-                    if !flags.active.load(Ordering::Acquire) {
-                        if socket
-                            .send(Message::text(command("activate", json!({})).to_string()))
-                            .is_err()
-                        {
-                            return;
-                        }
-                        waking = Some(Waking {
-                            start,
-                            asked: Instant::now(),
-                            active_since: None,
-                            resumed: false,
-                        });
-                        continue;
-                    }
-                    waking = None;
                     let message = command("play", json!({"uri": start.uri}));
                     pending_list = Some(PendingList {
                         start,
@@ -458,9 +417,16 @@ fn run(
                     });
                     message
                 }
+                LinkCommand::ExpectList(start) => {
+                    pending_list = Some(PendingList {
+                        start,
+                        sent_at: Instant::now(),
+                        sent_ms: unix_ms(),
+                    });
+                    continue;
+                }
                 LinkCommand::CancelList => {
                     pending_list = None;
-                    waking = None;
                     continue;
                 }
             };
@@ -502,12 +468,6 @@ fn run(
                             let uri = state.track.as_ref().map(|track| track.uri.clone());
                             if state.active
                                 && state.playing
-                                && let Some(wake) = waking.as_mut()
-                            {
-                                wake.resumed = true;
-                            }
-                            if state.active
-                                && state.playing
                                 && let Some(pending) = pending_list.take_if(|pending| {
                                     uri.as_ref() == Some(&pending.start.uri)
                                         && (state.measured_at == 0
@@ -526,10 +486,7 @@ fn run(
                                     return;
                                 }
                             }
-                            let starting = waking
-                                .as_ref()
-                                .map(|wake| &wake.start)
-                                .or(pending_list.as_ref().map(|pending| &pending.start));
+                            let starting = pending_list.as_ref().map(|pending| &pending.start);
                             if starting.is_none_or(|start| uri.as_ref() == Some(&start.uri)) {
                                 on_state(state);
                             }
