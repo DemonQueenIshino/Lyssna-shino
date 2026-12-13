@@ -96,7 +96,7 @@ fn spawn() {
                 while target().is_some() {
                     match crate::soloist::process_id() {
                         Some(pid) => {
-                            if let Err(error) = capture(pid) {
+                            if let Err(error) = capture(pid, audio_process(pid)) {
                                 crate::native::diagnostic(&format!(
                                     "soloist capture stopped: {error}"
                                 ));
@@ -116,13 +116,46 @@ fn spawn() {
         });
 }
 
-fn capture(pid: u32) -> Result<(), Box<dyn std::error::Error>> {
+/// Soloist plays through a child process of its own; the one Lyssna starts
+/// is silent.
+fn audio_process(soloist: u32) -> u32 {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    let mut child = None;
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return soloist;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                if entry.th32ParentProcessID == soloist && entry.th32ProcessID != soloist {
+                    child = Some(entry.th32ProcessID);
+                    break;
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    child.unwrap_or(soloist)
+}
+
+fn capture(pid: u32, audio: u32) -> Result<(), Box<dyn std::error::Error>> {
     use wasapi::{AudioClient, Direction, SampleType, StreamMode, WaveFormat};
 
     wasapi::initialize_mta().ok()?;
     let format = WaveFormat::new(32, 32, &SampleType::Float, SAMPLE_RATE as usize, 2, None);
     // Soloist's own process only: asking for its whole tree records silence.
-    let mut client = AudioClient::new_application_loopback_client(pid, false)?;
+    let mut client = AudioClient::new_application_loopback_client(audio, false)?;
     client.initialize_client(
         &format,
         &Direction::Capture,
@@ -137,12 +170,19 @@ fn capture(pid: u32) -> Result<(), Box<dyn std::error::Error>> {
     let mut clock = Clock::new();
     let mut placer = Placer::default();
     let mut bytes = vec![0u8; 8 * SAMPLE_RATE as usize];
+    let mut checked = std::time::Instant::now();
     let result = loop {
         let Some(recording) = target() else {
             break Ok(());
         };
         if crate::soloist::process_id() != Some(pid) {
             break Ok(());
+        }
+        if checked.elapsed() > Duration::from_secs(2) {
+            checked = std::time::Instant::now();
+            if audio_process(pid) != audio {
+                break Ok(());
+            }
         }
         if event.wait_for_event(100).is_err() {
             continue;
