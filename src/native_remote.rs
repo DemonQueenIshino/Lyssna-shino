@@ -786,7 +786,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(play["endpoint"], "play");
-        assert_eq!(play["context"]["uri"], format!("{SOLOIST_LIST_CONTEXT}:{col}"));
+        assert_eq!(
+            play["context"]["uri"],
+            format!("{SOLOIST_LIST_CONTEXT}:{col}")
+        );
         assert!(play["context"].get("url").is_none());
         let tracks = play["context"]["pages"][0]["tracks"].as_array().unwrap();
         assert_eq!(tracks.len(), 3);
