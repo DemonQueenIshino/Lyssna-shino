@@ -1723,11 +1723,12 @@ fn watch_soloist(inner: Arc<Inner>, app: tauri::AppHandle) {
             {
                 let first = looked_up.is_none();
                 looked_up = Some(Instant::now());
-                let id = match inner.controls.devices() {
+                let lookup = match inner.controls.devices() {
                     Ok(devices) => {
                         let id = devices
                             .iter()
-                            .find(|device| device.name == crate::soloist::DEVICE_NAME)
+                            .filter(|device| device.name == crate::soloist::DEVICE_NAME)
+                            .max_by_key(|device| device.is_active)
                             .and_then(|device| device.id.clone());
                         if id.is_none() && first {
                             native::diagnostic(&format!(
@@ -1735,7 +1736,7 @@ fn watch_soloist(inner: Arc<Inner>, app: tauri::AppHandle) {
                                 devices.len()
                             ));
                         }
-                        id
+                        Some(id)
                     }
                     Err(error) => {
                         if first {
@@ -1744,7 +1745,9 @@ fn watch_soloist(inner: Arc<Inner>, app: tauri::AppHandle) {
                         None
                     }
                 };
-                if let Ok(mut device) = inner.soloist_device.lock() {
+                if let Some(id) = lookup
+                    && let Ok(mut device) = inner.soloist_device.lock()
+                {
                     *device = id;
                 }
             }
@@ -5704,13 +5707,18 @@ fn player(
         // show Soloist active, under another name, while Soloist itself
         // still reports idle; the Web API refuses it either way.
         let soloist_id = lock(&state.0.soloist_device)?.clone();
+        let shown_is_soloist = snapshot.playback.device.name == crate::soloist::DEVICE_NAME;
         let on_soloist = snapshot.settings.soloist
-            && soloist_for(
+            && (soloist_for(
                 &request.command,
                 target.as_deref(),
                 soloist_id.as_deref(),
                 snapshot.playback.device.id.as_deref(),
-            );
+            ) || (request.command != "transfer"
+                && shown_is_soloist
+                && target
+                    .as_deref()
+                    .is_none_or(|id| snapshot.playback.device.id.as_deref() == Some(id))));
         let native_busy =
             snapshot.playback.device.name == native::device_name() && state.0.controls.has_track();
         // Spotify Free has no Connect device of its own; Soloist plays all.
@@ -5859,6 +5867,11 @@ fn player(
                 .map(|supervisor| supervisor.status());
             let id = lock(&state.0.soloist_device)?
                 .clone()
+                .or_else(|| {
+                    shown_is_soloist
+                        .then(|| snapshot.playback.device.id.clone())
+                        .flatten()
+                })
                 .with_context(|| soloist_not_ready(status.as_ref()))?;
             if matches!(action, PlayerAction::Transfer(_)) {
                 action = PlayerAction::Transfer(id.clone());
