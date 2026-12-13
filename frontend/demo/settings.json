@@ -44,7 +44,7 @@
   "lyrics_credits_follow": false,
   "lyrics_simple": false,
   "lyrics_minimal": false,
-  "lyrics_visualiser": true,
+  "lyrics_visualiser": false,
   "lyrics_visualiser_opacity": 20,
   "lyrics_snowfall": true,
   "lyrics_keep_overlaps": true,
