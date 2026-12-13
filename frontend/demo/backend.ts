@@ -147,7 +147,8 @@ function report(seeked = false) {
 
 function seek(ms: number) {
   rebase(ms);
-  audio.currentTime = clipTime();
+  if (audio.readyState >= 1) audio.currentTime = clipTime();
+  if (playing && audio.paused) void audio.play().catch(() => undefined);
   report(true);
 }
 
@@ -214,7 +215,7 @@ setInterval(() => {
     void start(!silenced);
     return;
   }
-  if (!audio.paused && audio.readyState >= 2) {
+  if (!audio.paused && !audio.seeking && audio.readyState >= 2) {
     const heard = DEMO.audio.from_ms + audio.currentTime * 1000;
     if (Math.abs(heard - now()) > 250) rebase(heard);
   }

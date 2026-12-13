@@ -3938,9 +3938,8 @@ small {
 }
 .lyric-word {
   display: inline-block;
-  white-space: pre-wrap;
+  white-space: normal;
   max-width: 100%;
-  overflow-wrap: anywhere;
 }
 .lyric-word-group {
   white-space: normal;
@@ -3954,8 +3953,7 @@ small {
 .lyric-syllable {
   display: inline-block;
   max-width: 100%;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: pre;
   transform-origin: center 75%;
 }
 .lyric-line.active .lyric-syllable {

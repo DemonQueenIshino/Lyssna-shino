@@ -2386,6 +2386,8 @@ function SongLyricsPage({
   );
   // Full screen seek: preview while dragging, seek once on release.
   const [seeking, setSeeking] = useState<number | null>(null);
+  const seekDragging = useRef(false);
+  const pendingSeek = useRef<number | null>(null);
   // After release the bar holds the chosen spot until playback reports it,
   // instead of flicking back to the old time for a moment.
   const [landing, setLanding] = useState<{ to: number; at: number } | null>(
@@ -2403,11 +2405,19 @@ function SongLyricsPage({
   // on every frame Space Gravity renders.
   const seekBar = seeking ?? Math.floor(seekShown / seekStepMs) * seekStepMs;
   const commitSeek = () => {
-    if (seeking === null) return;
-    onPlayer({ command: "seek", positionMs: seeking });
-    setLanding({ to: seeking, at: performance.now() });
+    seekDragging.current = false;
+    const target = pendingSeek.current;
+    pendingSeek.current = null;
     setSeeking(null);
+    if (target === null) return;
+    onPlayer({ command: "seek", positionMs: target });
+    setLanding({ to: target, at: performance.now() });
     wakeTools();
+  };
+  const cancelSeek = () => {
+    seekDragging.current = false;
+    pendingSeek.current = null;
+    setSeeking(null);
   };
   // This page renders every frame; stable click handlers stop React from
   // rewriting them each time.
@@ -2554,22 +2564,37 @@ function SongLyricsPage({
           min="0"
           max={track.duration_ms || 1}
           value={Math.min(seekBar, track.duration_ms || 1)}
-          onChange={(event) => setSeeking(Number(event.target.value))}
+          onChange={(event) => {
+            const value = Number(event.target.value);
+            if (seekDragging.current) {
+              pendingSeek.current = value;
+              setSeeking(value);
+            } else {
+              pendingSeek.current = null;
+              setSeeking(null);
+              onPlayer({ command: "seek", positionMs: value });
+              setLanding({ to: value, at: performance.now() });
+              wakeTools();
+            }
+          }}
           onPointerDown={(event) => {
-            event.currentTarget.setPointerCapture(event.pointerId);
-            setSeeking(songTime);
+            seekDragging.current = true;
+            try {
+              event.currentTarget.setPointerCapture(event.pointerId);
+            } catch {}
             wakeTools();
           }}
           // Releasing the pointer lets go of focus, which commits once. A
           // focused slider would otherwise show its keyboard ring as soon as
           // Space toggles playback.
           onPointerUp={(event) => {
+            commitSeek();
             if (document.activeElement === event.currentTarget)
               event.currentTarget.blur();
-            else commitSeek();
           }}
           onKeyUp={commitSeek}
-          onPointerCancel={() => setSeeking(null)}
+          onPointerCancel={cancelSeek}
+          onLostPointerCapture={commitSeek}
           onBlur={commitSeek}
         />
       </div>

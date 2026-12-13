@@ -7959,13 +7959,23 @@ function SeekRow({
   );
   const [seeking, setSeeking] = useState<number | null>(null),
     [seekHover, setSeekHover] = useState<number | null>(null);
+  const dragging = useRef(false);
+  const pendingSeek = useRef<number | null>(null);
   const seek = () => {
-    if (seeking !== null) {
-      onPlayer({ command: "seek", positionMs: seeking });
-      setSeeking(null);
-    }
+    dragging.current = false;
+    const target = pendingSeek.current;
+    pendingSeek.current = null;
+    setSeeking(null);
+    if (target !== null) onPlayer({ command: "seek", positionMs: target });
   };
-  useEffect(() => setSeeking(null), [track?.uri, ad?.title]);
+  const cancelSeek = () => {
+    dragging.current = false;
+    pendingSeek.current = null;
+    setSeeking(null);
+  };
+  useEffect(() => {
+    cancelSeek();
+  }, [track?.uri, ad?.title]);
   if (ad) {
     const duration = Math.max(1, ad.duration_ms || 1);
     const progress = Math.min(duration, ad.progress_ms || 0);
@@ -8011,14 +8021,27 @@ function SeekRow({
               "--range": `${((seeking ?? current) / Math.max(1, track?.duration_ms || 1)) * 100}%`,
             } as CSSProperties
           }
-          onChange={(event) => setSeeking(Number(event.target.value))}
-          onPointerDown={(event) =>
-            event.currentTarget.setPointerCapture(event.pointerId)
-          }
+          onChange={(event) => {
+            const value = Number(event.target.value);
+            if (dragging.current) {
+              pendingSeek.current = value;
+              setSeeking(value);
+            } else {
+              pendingSeek.current = null;
+              setSeeking(null);
+              onPlayer({ command: "seek", positionMs: value });
+            }
+          }}
+          onPointerDown={(event) => {
+            dragging.current = true;
+            try {
+              event.currentTarget.setPointerCapture(event.pointerId);
+            } catch {}
+          }}
           onPointerUp={seek}
           onKeyUp={seek}
-          onPointerCancel={() => setSeeking(null)}
-          onLostPointerCapture={() => setSeeking(null)}
+          onPointerCancel={cancelSeek}
+          onLostPointerCapture={seek}
           onBlur={seek}
           onPointerMove={(event) =>
             setSeekHover(hoverPreview(event.currentTarget, event.clientX))
