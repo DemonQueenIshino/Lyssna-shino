@@ -7,6 +7,7 @@ import goLyrics from "./go-lyrics.json";
 // The lyrics and display settings the video was recorded with.
 import recorded from "./settings.json";
 import { DEMO, demoAsset } from "./data";
+import { openSheet } from "./sheet";
 
 type Handler = { event: string; handler: number };
 
@@ -24,6 +25,53 @@ audio.muted = true;
 const gain = (percent: number) => (percent / 100) * 0.2;
 let volume = 75;
 audio.volume = gain(volume);
+let output: { context: AudioContext; level: GainNode; analyser: AnalyserNode; bins: Float32Array<ArrayBuffer> } | undefined;
+
+function setLevel() {
+  if (output) output.level.gain.value = gain(volume);
+  else audio.volume = gain(volume);
+}
+
+// A media element routed into a suspended AudioContext goes silent, so the
+// graph is only built once a visitor gesture has let the context run.
+async function connectOutput() {
+  if (output) return void output.context.resume().catch(() => undefined);
+  const context = new AudioContext();
+  await context.resume().catch(() => undefined);
+  if (context.state !== "running") return void context.close();
+  const source = context.createMediaElementSource(audio);
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 2048;
+  analyser.smoothingTimeConstant = 0;
+  const level = context.createGain();
+  source.connect(analyser);
+  source.connect(level).connect(context.destination);
+  output = { context, level, analyser, bins: new Float32Array(analyser.frequencyBinCount) };
+  audio.volume = 1;
+  setLevel();
+}
+
+const SPECTRUM_BARS = 48;
+
+// Same bands and scale as the native meter in src/audio.rs.
+function spectrum() {
+  const bars = new Array<number>(SPECTRUM_BARS).fill(0);
+  if (!output || silenced || audio.paused) return bars;
+  const { analyser, bins, context } = output;
+  analyser.getFloatFrequencyData(bins);
+  const hzPerBin = context.sampleRate / analyser.fftSize;
+  const [low, high] = [40, 16_000];
+  const edge = (at: number) => low * (high / low) ** (at / SPECTRUM_BARS);
+  for (let index = 0; index < SPECTRUM_BARS; index++) {
+    const from = Math.max(1, Math.floor(edge(index) / hzPerBin));
+    const to = Math.min(bins.length, Math.max(from + 1, Math.ceil(edge(index + 1) / hzPerBin)));
+    let peak = -Infinity;
+    for (let bin = from; bin < to; bin++) peak = Math.max(peak, bins[bin]);
+    const db = peak + 3 * Math.log2(edge(index) / low);
+    bars[index] = Math.round(Math.min(1, Math.max(0, (db + 72) / 80)) * 255);
+  }
+  return bars;
+}
 // Browsers start pages silent until the visitor interacts; until then the
 // song plays muted and the player shows it muted.
 let silenced = true;
@@ -31,6 +79,7 @@ let playing = false;
 let shuffle = false;
 let repeat = "off";
 let saved = false;
+let fullscreen = false;
 
 // The song runs on a clock of its own so the lyrics keep going while the
 // browser holds the audio back; the audio follows the clock when it can.
@@ -117,6 +166,7 @@ function setPlaying(on: boolean) {
 // even muted playback; the song then carries on silently and shows muted.
 async function start(withSound: boolean) {
   if (withSound && volume > 0) {
+    await connectOutput();
     audio.muted = false;
     audio.currentTime = clipTime();
     try {
@@ -136,6 +186,12 @@ async function start(withSound: boolean) {
   report();
 }
 
+// The page starts the song once everything it shows has loaded, so the
+// website's still frame hands over to a song starting at the same moment.
+export function begin() {
+  if (!playing) setPlaying(true);
+}
+
 function unsilence() {
   if (silenced && playing) void start(true);
 }
@@ -143,7 +199,7 @@ function unsilence() {
 function setVolume(percent: number) {
   volume = Math.max(0, Math.min(100, percent));
   silenced = false;
-  audio.volume = gain(volume);
+  setLevel();
   audio.muted = volume === 0;
   if (playing && audio.paused) void start(true);
   report();
@@ -240,6 +296,22 @@ function snapshot(): Snapshot {
 
 async function invoke(command: string, args: any = {}) {
   switch (command) {
+    case "plugin:window|is_fullscreen":
+      return fullscreen;
+    case "window_fullscreen":
+      fullscreen = !!args.enabled;
+      return;
+    case "open_song_page":
+    case "open_link": {
+      const path =
+        command === "open_song_page"
+          ? `/song/${encodeURIComponent(args.songId)}`
+          : new URL(args.url).pathname;
+      if (!/^\/(song|u)\//.test(path)) return;
+      emit({ type: "creator_profile", open: true });
+      openSheet(path, () => emit({ type: "creator_profile", open: false }));
+      return;
+    }
     case "plugin:event|listen":
       handlers.set(++serial, { event: args.event, handler: args.handler });
       return serial;
@@ -257,7 +329,6 @@ async function invoke(command: string, args: any = {}) {
               about: DEMO.about[artist.id],
             });
         emit({ type: "saved_many", items: { [track.uri]: saved } });
-        setPlaying(true);
       }, 0);
       return snapshot();
     case "player":
@@ -271,6 +342,15 @@ async function invoke(command: string, args: any = {}) {
       return { [track.uri]: saved };
     case "track_credits":
       return DEMO.credits;
+    case "audio_spectrum":
+      return spectrum();
+    case "audio_levels": {
+      const bars = spectrum();
+      const third = SPECTRUM_BARS / 3;
+      return [0, 1, 2].map((band) =>
+        Math.max(...bars.slice(band * third, (band + 1) * third)),
+      );
+    }
     case "audio_outputs":
       return ["Speakers"];
     case "whats_new":

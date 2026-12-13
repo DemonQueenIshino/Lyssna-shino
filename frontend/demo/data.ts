@@ -8,7 +8,7 @@ import type {
   Track,
 } from "../types";
 
-const files = import.meta.glob("./assets/*.m4a", {
+const files = import.meta.glob("./assets/*.{m4a,mp4}", {
   eager: true,
   query: "?url",
   import: "default",
@@ -96,8 +96,8 @@ export const DEMO = {
   audio: { file: "go-clip.m4a", from_ms: 141_517, to_ms: 169_378 },
   motion_cover:
     "https://mvod.itunes.apple.com/itunes-assets/HLSVideo116/v4/59/37/8a/59378a47-d9fe-a39f-b206-ee03df4a9211/P635442230_Anull_video_gr240_sdr_768x768-.mp4",
-  canvas:
-    "https://canvaz.scdn.co/upload/licensor/5bSw7fRotCnRCcO9br14W5/video/c91208a4faed4dbc9c58aeb42e484e30.cnvs.mp4",
+  // Served with the demo so it is buffered before the demo appears.
+  canvas: demoAsset("go-canvas.mp4"),
   context: { uri: SYNCED, route: `playlist:${SYNCED.slice(17)}` },
   profile: {
     id: "demo",
