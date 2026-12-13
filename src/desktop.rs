@@ -2638,9 +2638,15 @@ impl Desktop {
                             let mut playback = match event {
                                 // Soloist's own reports are current; polled
                                 // ones lag behind it.
-                                Event::Playback(playback, _) if !soloist_active(&pump) => playback,
+                                Event::Playback(playback, _)
+                                    if !soloist_active(&pump)
+                                        && !(!snapshot.settings.soloist
+                                            && soloist_ghost(&playback)) =>
+                                {
+                                    playback
+                                }
                                 Event::SoloistPlayback(mut playback, _)
-                                    if playback.device.is_active =>
+                                    if playback.device.is_active && snapshot.settings.soloist =>
                                 {
                                     playback.device.id =
                                         pump.soloist_device.lock().ok().and_then(|id| id.clone());
@@ -9253,7 +9259,19 @@ fn hand_over_playback(inner: &Inner) {
 /// reports its position on changes, not continuously.
 /// Stopping Soloist leaves no device playing, and the next poll would show
 /// nothing; the song stays, paused where it was, on this computer.
+/// When Soloist was last turned off. Its queued reports, and Spotify's
+/// listing of its device as playing, outlive it for a while; meanwhile they
+/// would put the song back on a device that is gone.
+static SOLOIST_LEFT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const SOLOIST_GHOST_MS: u64 = 120_000;
+
+fn soloist_ghost(playback: &crate::model::Playback) -> bool {
+    playback.device.name == crate::soloist::DEVICE_NAME
+        && now_ms().saturating_sub(SOLOIST_LEFT_AT.load(Ordering::Acquire)) < SOLOIST_GHOST_MS
+}
+
 fn keep_soloist_song(snapshot: &mut Snapshot, app: &tauri::AppHandle) {
+    SOLOIST_LEFT_AT.store(now_ms(), Ordering::Release);
     let device = snapshot.playback.device.name.clone();
     if snapshot.playback.item.is_none()
         || (device != crate::soloist::DEVICE_NAME && device != native::device_name())
