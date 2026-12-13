@@ -103,6 +103,34 @@ impl NativeControls {
             return self.transfer(id);
         }
         let session = self.session()?;
+        let target = self.remote_target(device)?;
+        if target == session.device_id() {
+            return self
+                .send(action)
+                .map_err(|_| anyhow::anyhow!("Native playback disconnected"));
+        }
+        let command = match &action {
+            PlayerAction::Volume(_) => None,
+            PlayerAction::ClearQueue | PlayerAction::RemoveFromQueue(_) => {
+                Some(self.queue_edit(&action, &target)?)
+            }
+            action => Some(command_body(action)?),
+        };
+        self.send_remote(target, action, command)
+    }
+
+    /// Sends a prepared player command, such as a listed context, to another
+    /// device.
+    pub(crate) fn remote_command(&self, command: Value, device: &str) -> Result<()> {
+        let target = self.remote_target(Some(device))?;
+        ensure!(
+            target != self.session()?.device_id(),
+            "This computer's player takes commands directly"
+        );
+        self.send_remote(target, PlayerAction::Play(None), Some(command))
+    }
+
+    fn remote_target(&self, device: Option<&str>) -> Result<String> {
         let devices = self.devices()?;
         let target = device
             .map(str::to_owned)
@@ -121,17 +149,56 @@ impl NativeControls {
                     .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte)),
             "Invalid Spotify playback device"
         );
-        let target = crate::native::listed_device(&target, &devices)
+        crate::native::listed_device(&target, &devices)
             .and_then(|device| device.id.clone())
-            .context("Spotify playback device is no longer available")?;
-        if target == session.device_id() {
-            return self
-                .send(action)
-                .map_err(|_| anyhow::anyhow!("Native playback disconnected"));
-        }
+            .context("Spotify playback device is no longer available")
+    }
+
+    /// The device's queue without the song or songs taken out, as Spotify's
+    /// apps send it: context songs stay, queued ones go.
+    fn queue_edit(&self, action: &PlayerAction, target: &str) -> Result<Value> {
+        let cluster = self
+            .connect_cluster()?
+            .context("Spotify hasn't shared the device's queue yet")?;
+        ensure!(
+            cluster.active_device_id == target,
+            "The queue can be changed on the playing device only"
+        );
+        let state = cluster
+            .player_state
+            .as_ref()
+            .context("Spotify hasn't shared the device's queue yet")?;
+        let next = state
+            .next_tracks
+            .iter()
+            .filter(|track| match action {
+                PlayerAction::ClearQueue => track.provider != "queue",
+                PlayerAction::RemoveFromQueue(uri) => {
+                    track.provider != "queue" || &track.uri != uri
+                }
+                _ => true,
+            })
+            .map(provided_json)
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "endpoint": "set_queue",
+            "next_tracks": next,
+            "prev_tracks": state.prev_tracks.iter().map(provided_json).collect::<Vec<_>>(),
+            "queue_revision": state.queue_revision,
+            "logging_params": {},
+        }))
+    }
+
+    fn send_remote(
+        &self,
+        target: String,
+        action: PlayerAction,
+        command: Option<Value>,
+    ) -> Result<()> {
         self.run(async |session| {
             let request = async {
-                if let PlayerAction::Volume(volume) = action {
+                if let (PlayerAction::Volume(volume), None) = (&action, &command) {
+                    let volume = *volume;
                     let endpoint = format!(
                         "/connect-state/v1/connect/volume/from/{}/to/{target}",
                         session.device_id()
@@ -169,7 +236,7 @@ impl NativeControls {
                         "/connect-state/v1/player/command/from/{}/to/{target}",
                         session.device_id()
                     );
-                    let command = command_body(&action)?;
+                    let command = command.clone().context("Missing playback command")?;
                     let intent_id = random_hex()?;
                     let body = encode_command(&command, &intent_id)?;
                     let mut headers = reqwest::header::HeaderMap::new();
@@ -202,6 +269,15 @@ impl NativeControls {
 }
 
 /// Spotify Connect volume runs from 0 to 65535.
+fn provided_json(track: &librespot_protocol::player::ProvidedTrack) -> Value {
+    json!({
+        "uri": track.uri,
+        "uid": track.uid,
+        "provider": track.provider,
+        "metadata": track.metadata,
+    })
+}
+
 fn remote_volume(percent: u8) -> i32 {
     i32::from(percent.min(100)) * 65535 / 100
 }
@@ -227,29 +303,40 @@ pub(crate) fn jam_command(action: &PlayerAction) -> Option<Value> {
             uris,
             offset,
             context: Some(context),
-        } => {
-            let track = uris.get(*offset)?;
-            valid_track(track).ok()?;
-            let mut command = command_body(&PlayerAction::PlayContext {
-                context: context.clone(),
-                offset: Some(track.clone()),
-            })
-            .ok()?;
-            // The list's own order, such as a Random sort, for a Lyssna host.
-            // A window of it keeps the command small.
-            let start = offset.saturating_sub(LISTED_BEFORE);
-            let end = (start + LISTED_SONGS).min(uris.len());
-            command["context"]["metadata"][librespot_connect::LISTED_CONTEXT] = json!("true");
-            command["context"]["pages"] = json!([{
-                "tracks": uris[start..end].iter().map(|uri| json!({"uri": uri})).collect::<Vec<_>>()
-            }]);
-            command["options"]["skip_to"]["track_index"] = json!(offset - start);
-            command
-        }
+        } => listed_play(uris, *offset, context, 0)?,
         PlayerAction::Volume(_) => return None,
         action => command_body(action).ok()?,
     };
     command["logging_params"] = json!({ "command_id": random_hex().ok()? });
+    Some(command)
+}
+
+/// Starts `uris[offset]` inside `context` (a playlist, album or Liked Songs)
+/// in the list's own order, such as a Random sort, so the device plays on
+/// through the list. A window of it keeps the command small.
+pub(crate) fn listed_play(
+    uris: &[String],
+    offset: usize,
+    context: &str,
+    position_ms: u64,
+) -> Option<Value> {
+    let track = uris.get(offset)?;
+    valid_track(track).ok()?;
+    let mut command = command_body(&PlayerAction::PlayContext {
+        context: context.to_owned(),
+        offset: Some(track.clone()),
+    })
+    .ok()?;
+    let start = offset.saturating_sub(LISTED_BEFORE);
+    let end = (start + LISTED_SONGS).min(uris.len());
+    command["context"]["metadata"][librespot_connect::LISTED_CONTEXT] = json!("true");
+    command["context"]["pages"] = json!([{
+        "tracks": uris[start..end].iter().map(|uri| json!({"uri": uri})).collect::<Vec<_>>()
+    }]);
+    command["options"]["skip_to"] = json!({"track_index": offset - start, "track_uri": track});
+    if position_ms > 0 {
+        command["options"]["seek_to"] = json!(position_ms);
+    }
     Some(command)
 }
 

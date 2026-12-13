@@ -147,15 +147,6 @@ pub struct Link {
 
 enum LinkCommand {
     Control(Value),
-    StartList(ListStart),
-    ExpectList(ListStart),
-    CancelList,
-}
-
-struct PendingList {
-    start: ListStart,
-    sent_at: Instant,
-    sent_ms: i64,
 }
 
 fn send_control(commands: &mpsc::Sender<LinkCommand>, command: Value) -> bool {
@@ -167,7 +158,6 @@ impl Link {
         data: PathBuf,
         mut on_state: impl FnMut(State) + Send + 'static,
         mut on_queue: impl FnMut() + Send + 'static,
-        mut on_error: impl FnMut(&str) + Send + 'static,
     ) -> Self {
         let (commands, receive) = mpsc::channel();
         let live = Arc::new(AtomicBool::new(false));
@@ -192,7 +182,6 @@ impl Link {
                             &flags,
                             &mut on_state,
                             &mut on_queue,
-                            &mut on_error,
                         );
                         thread_live.store(false, Ordering::Release);
                         flags.set(false, false);
@@ -235,30 +224,6 @@ impl Link {
         }
         sent.into_iter()
             .all(|command| send_control(&self.commands, command))
-    }
-
-    /// Soloist can start a track URI locally, but its Connect receiver drops
-    /// lists without a Spotify context. Queue the listed songs after the pick.
-    pub fn start_list(&self, start: &ListStart) -> bool {
-        self.live()
-            && self
-                .commands
-                .send(LinkCommand::StartList(start.clone()))
-                .is_ok()
-    }
-
-    /// Queues the rest of a list once the pick, started over Connect,
-    /// shows up playing.
-    pub fn expect_list(&self, start: &ListStart) -> bool {
-        self.live()
-            && self
-                .commands
-                .send(LinkCommand::ExpectList(start.clone()))
-                .is_ok()
-    }
-
-    pub fn cancel_list(&self) {
-        let _ = self.commands.send(LinkCommand::CancelList);
     }
 
     /// Starts what `action` picks, for a Spotify Free account, which has no
@@ -380,69 +345,18 @@ fn run(
     flags: &Flags,
     on_state: &mut impl FnMut(State),
     on_queue: &mut impl FnMut(),
-    on_error: &mut impl FnMut(&str),
 ) {
     let ask_queue = command("get_queue", json!({"limit": QUEUE_LENGTH}));
     if socket.send(Message::text(ask_queue.to_string())).is_err() {
         return;
     }
     let mut playing: Option<String> = None;
-    let mut pending_list: Option<PendingList> = None;
     while !stop.load(Ordering::Acquire) {
         while let Ok(request) = commands.try_recv() {
-            let outgoing = match request {
-                LinkCommand::Control(message) => {
-                    if matches!(
-                        message["command"].as_str(),
-                        Some(
-                            "play"
-                                | "pause"
-                                | "skip_next"
-                                | "skip_prev"
-                                | "seek"
-                                | "activate"
-                                | "deactivate"
-                        )
-                    ) {
-                        pending_list = None;
-                    }
-                    message
-                }
-                LinkCommand::StartList(start) => {
-                    let message = command("play", json!({"uri": start.uri}));
-                    pending_list = Some(PendingList {
-                        start,
-                        sent_at: Instant::now(),
-                        sent_ms: unix_ms(),
-                    });
-                    message
-                }
-                LinkCommand::ExpectList(start) => {
-                    pending_list = Some(PendingList {
-                        start,
-                        sent_at: Instant::now(),
-                        sent_ms: unix_ms(),
-                    });
-                    continue;
-                }
-                LinkCommand::CancelList => {
-                    pending_list = None;
-                    continue;
-                }
-            };
+            let LinkCommand::Control(outgoing) = request;
             if socket.send(Message::text(outgoing.to_string())).is_err() {
                 return;
             }
-        }
-        if let Some(pending) =
-            pending_list.take_if(|pending| pending.sent_at.elapsed() > Duration::from_secs(10))
-        {
-            crate::native::diagnostic(&format!(
-                "soloist was asked for {} but plays {}",
-                pending.start.uri,
-                playing.as_deref().unwrap_or("nothing")
-            ));
-            on_error("Spotify Soloist did not start the selected song. Try playing it again.");
         }
         match socket.read() {
             Ok(Message::Text(text)) => {
@@ -466,30 +380,13 @@ fn run(
                             let state = playback.state();
                             flags.set(state.active, state.track.is_some());
                             let uri = state.track.as_ref().map(|track| track.uri.clone());
-                            if state.active
-                                && state.playing
-                                && let Some(pending) = pending_list.take_if(|pending| {
-                                    uri.as_ref() == Some(&pending.start.uri)
-                                        && (state.measured_at == 0
-                                            || state.measured_at >= pending.sent_ms)
-                                })
-                            {
-                                for message in pending.start.follow_up() {
-                                    if socket.send(Message::text(message.to_string())).is_err() {
-                                        return;
-                                    }
-                                }
-                            }
                             if uri != playing {
                                 playing = uri.clone();
                                 if socket.send(Message::text(ask_queue.to_string())).is_err() {
                                     return;
                                 }
                             }
-                            let starting = pending_list.as_ref().map(|pending| &pending.start);
-                            if starting.is_none_or(|start| uri.as_ref() == Some(&start.uri)) {
-                                on_state(state);
-                            }
+                            on_state(state);
                         }
                     }
                     Some("queue_changed") => {
@@ -640,7 +537,6 @@ fn commands(action: &PlayerAction) -> Vec<Value> {
 #[derive(Clone)]
 pub struct ListStart {
     uri: String,
-    queue: Vec<String>,
     position_ms: u64,
 }
 
@@ -650,21 +546,21 @@ impl ListStart {
     }
 
     pub fn for_action(action: &PlayerAction) -> Option<Self> {
-        let (uris, offset, position_ms, queued) = match action {
-            PlayerAction::PlayUris { uris, offset, .. } => (uris, *offset, 0, [].as_slice()),
+        let (uris, offset, position_ms) = match action {
+            PlayerAction::PlayUris { uris, offset, .. } => (uris, *offset, 0),
             PlayerAction::Resume {
                 uris,
                 offset,
                 position_ms,
                 context,
                 listed,
-                queued,
+                ..
             } if *listed
                 || context.as_deref().is_none_or(|uri| {
                     !(uri.starts_with("spotify:playlist:") || uri.starts_with("spotify:album:"))
                 }) =>
             {
-                (uris, *offset, *position_ms, queued.as_slice())
+                (uris, *offset, *position_ms)
             }
             _ => return None,
         };
@@ -676,18 +572,7 @@ impl ListStart {
         ) {
             return None;
         }
-        let queue = queued
-            .iter()
-            .chain(&uris[offset + 1..])
-            .filter(|uri| uri.starts_with("spotify:track:"))
-            .take(QUEUE_LENGTH)
-            .cloned()
-            .collect();
-        Some(Self {
-            uri,
-            queue,
-            position_ms,
-        })
+        Some(Self { uri, position_ms })
     }
 
     pub fn connect_fallback(self) -> PlayerAction {
@@ -703,19 +588,6 @@ impl ListStart {
             queued: Vec::new(),
             listed: false,
         }
-    }
-
-    fn follow_up(self) -> Vec<Value> {
-        let mut commands = Vec::new();
-        if self.position_ms > 0 {
-            commands.push(command("seek", json!({"position_ms": self.position_ms})));
-        }
-        commands.extend(
-            self.queue
-                .into_iter()
-                .map(|uri| command("add_to_queue", json!({"uri": uri}))),
-        );
-        commands
     }
 }
 
@@ -1043,7 +915,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn listed_play_starts_the_pick_and_queues_the_visible_order() {
+    fn a_list_without_a_listed_context_starts_only_the_pick() {
         let tracks = [
             "spotify:track:0000000000000000000001",
             "spotify:track:0000000000000000000003",
@@ -1057,10 +929,10 @@ mod tests {
         })
         .unwrap();
         assert_eq!(start.uri, tracks[1]);
-        assert_eq!(
-            start.follow_up(),
-            vec![command("add_to_queue", json!({"uri": tracks[2]}))]
-        );
+        assert!(matches!(
+            start.connect_fallback(),
+            PlayerAction::Play(Some(uri)) if uri == tracks[1]
+        ));
 
         let saved = ListStart::for_action(&PlayerAction::Resume {
             uris: tracks.map(str::to_owned).to_vec(),
@@ -1072,10 +944,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(saved.uri, tracks[1]);
-        assert_eq!(
-            saved.follow_up()[0],
-            command("seek", json!({"position_ms": 30_000}))
-        );
+        assert_eq!(saved.position_ms, 30_000);
     }
 
     #[test]

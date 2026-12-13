@@ -294,13 +294,6 @@ fn set_soloist(inner: &Inner, wanted: bool) {
                         let _ = events.send(Event::SoloistQueueChanged);
                     }
                 },
-                {
-                    let events = inner.events_in.clone();
-                    move |message| {
-                        native::diagnostic(message);
-                        let _ = events.send(Event::Error(message.to_owned()));
-                    }
-                },
             ));
         }
     } else if !wanted && let Some(supervisor) = slot.take() {
@@ -5798,43 +5791,48 @@ fn player(
             None
         };
         if let Some(start) = soloist_list {
-            let link = lock(&state.0.soloist_link)?;
-            // An idle Soloist woken over its link plays some other song of
-            // its choosing; Connect starts the pick, and the link queues the
-            // rest once it plays.
-            if snapshot.soloist == Some(crate::soloist::Status::Ready)
-                && link
-                    .as_ref()
-                    .is_some_and(|link| link.active() && link.start_list(&start))
-            {
+            // Soloist's own `play`, and Connect lists without a context,
+            // start songs from its "Next in queue" instead of the pick. A
+            // play inside the list's real context, in its shown order, as
+            // Spotify's apps send it, starts the pick and plays on through
+            // the list.
+            let context = match &action {
+                PlayerAction::PlayUris { context, .. } => context.clone().or_else(|| {
+                    (request.context.as_deref() == Some(LIKED_SONGS))
+                        .then(|| snapshot.profile.as_ref())
+                        .flatten()
+                        .map(|profile| format!("spotify:user:{}:collection", profile.id))
+                }),
+                _ => None,
+            };
+            let listed = match (&action, context) {
+                (PlayerAction::PlayUris { uris, offset, .. }, Some(context)) => {
+                    crate::native_remote::listed_play(uris, *offset, &context, 0)
+                }
+                _ => None,
+            };
+            let device = lock(&state.0.soloist_device)?.clone().or_else(|| {
+                shown_is_soloist
+                    .then(|| snapshot.playback.device.id.clone())
+                    .flatten()
+            });
+            if let (Some(command), Some(device)) = (listed, device) {
                 native::diagnostic(&format!(
-                    "starting picked list through Soloist's local link at {}",
+                    "starting {} in its list through Connect",
                     start.uri()
                 ));
+                let controls = state.0.controls.clone();
+                let events = state.0.events_in.clone();
+                std::thread::spawn(move || {
+                    if let Err(error) = controls.remote_command(command, &device) {
+                        native::diagnostic(&format!("listed start failed: {error}"));
+                        let _ = events.send(Event::Error(error.to_string()));
+                    }
+                });
                 return Ok(());
             }
-            let expected = link.as_ref().is_some_and(|link| link.expect_list(&start));
-            drop(link);
-            native::diagnostic(&format!(
-                "starting {} through Connect{}",
-                start.uri(),
-                if expected {
-                    "; Soloist queues the rest"
-                } else {
-                    ""
-                }
-            ));
+            native::diagnostic(&format!("starting only {} through Connect", start.uri()));
             action = start.connect_fallback();
-        } else if matches!(
-            action,
-            PlayerAction::Play(Some(_))
-                | PlayerAction::PlayUris { .. }
-                | PlayerAction::PlayContext { .. }
-                | PlayerAction::Resume { .. }
-                | PlayerAction::Transfer(_)
-        ) && let Some(link) = lock(&state.0.soloist_link)?.as_ref()
-        {
-            link.cancel_list();
         }
         if soloist
             && lock(&state.0.soloist_link)?.as_ref().is_some_and(|link| {
