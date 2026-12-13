@@ -4176,22 +4176,12 @@ small {
 .lyric-letter {
   filter: drop-shadow(var(--glow));
 }
-.lyric-line:is(.active, .voice-tail).has-voice
-  .lyric-main
-  .lyric-syllable:not(.emphasis),
-.lyric-line:is(.active, .voice-tail).has-voice .lyric-main .lyric-letter {
-  --voice-glow: calc(
-    clamp(
-        0,
-        calc((var(--gradient-ratio, var(--line-gradient, -0.2)) + 0.15) / 0.55),
-        1
-      ) *
-      var(--voice-presence)
+/* One halo pass per line instead of stacking a second drop-shadow on every
+   syllable and letter, which starves video playback over live Canvas. */
+.lyric-line:is(.active, .voice-tail).has-voice .lyric-main {
+  filter: drop-shadow(
+    0 0 11px rgb(var(--voice-rgb) / calc(var(--voice-presence) * 0.52))
   );
-  filter: drop-shadow(var(--glow, 0 0 0 transparent))
-    drop-shadow(
-      0 0 11px rgb(var(--voice-rgb) / calc(var(--voice-glow) * 0.52))
-    );
 }
 /* Italics and display fonts can paint beyond their advance width. Keep that
    ink inside the gradient without widening syllables or changing line wraps.
