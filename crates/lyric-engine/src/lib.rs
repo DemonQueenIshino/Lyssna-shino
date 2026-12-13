@@ -449,12 +449,14 @@ impl Syllable {
     ) -> bool {
         let goal = motion.word_goal(self.start, self.end, ahead);
         let word_glow = self.letters.is_empty().then_some((2.0, 35.0));
-        self.apply(0, goal, seconds, word_glow, reduce_motion);
+        // A sung word bouncing past rest keeps moving after its line ends.
         if ahead >= self.end {
+            self.word.settle();
             for letter in &mut self.letters {
                 letter.settle();
             }
         }
+        self.apply(0, goal, seconds, word_glow, reduce_motion);
         if !self.letters.is_empty() {
             let goals = motion.letter_goals(self.start, self.end, ahead, self.letter_count);
             for part in 0..self.letters.len() {
@@ -1477,6 +1479,23 @@ mod tests {
             -0.0353,
             4
         ));
+    }
+
+    #[test]
+    fn sung_word_glides_to_rest_without_bouncing() {
+        let mut syllable = Syllable::new(1000.0, 1400.0, false, 0, 0, 0, 1.0, false);
+        let (mut time, mut lowest, mut smallest) = (900.0, f64::MIN, f64::MAX);
+        while time < 4000.0 {
+            syllable.step(time, 1.0 / 60.0, false);
+            let values = syllable.values();
+            if time >= 1400.0 {
+                lowest = lowest.max(values[2]);
+                smallest = smallest.min(values[1]);
+            }
+            time += 1000.0 / 60.0;
+        }
+        assert!(lowest <= 1e-6, "dipped below rest by {lowest}");
+        assert!(smallest >= 1.0 - 1e-6, "shrank below rest to {smallest}");
     }
 
     #[test]
