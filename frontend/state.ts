@@ -808,12 +808,14 @@ export function reducer(state: AppState, action: Action): AppState {
         !!action.playback.item &&
         action.playback.item.uri.startsWith("ytm:") !==
           state.pending.uri.startsWith("ytm:");
+      const pendingExpired =
+        !!state.pending && Date.now() - state.pending.at >= 8000;
       if (
         state.pending &&
         !action.loading &&
         !resolvedCrossProvider &&
-        action.playback.item?.uri !== state.pending.uri &&
-        Date.now() - state.pending.at < 8000
+        !pendingExpired &&
+        action.playback.item?.uri !== state.pending.uri
       )
         return state;
       const changed = state.playback.item?.uri !== action.playback.item?.uri;
@@ -839,7 +841,9 @@ export function reducer(state: AppState, action: Action): AppState {
         pending:
           action.loading && action.playback.item
             ? { uri: action.playback.item.uri, at: Date.now() }
-            : action.playback.is_playing || resolvedCrossProvider
+            : action.playback.is_playing ||
+                resolvedCrossProvider ||
+                pendingExpired
               ? undefined
               : state.pending,
         lyrics: changed ? undefined : state.lyrics,

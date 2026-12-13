@@ -1771,6 +1771,14 @@ function App() {
   );
   const playRef = useRef(play);
   playRef.current = play;
+  // Never leave the play button spinning forever if a remote/Soloist start is dropped silently.
+  const pendingAt = state.pending?.at;
+  useEffect(() => {
+    if (pendingAt === undefined) return;
+    const wait = Math.max(0, 8500 - (Date.now() - pendingAt));
+    const timer = setTimeout(() => dispatch({ type: "play_failed" }), wait);
+    return () => clearTimeout(timer);
+  }, [pendingAt]);
   // Restarted by an update mid-song: carry on from where it stopped. Asked
   // as soon as the song is restored; the player starts it the moment it
   // connects rather than waiting for the app to say it is ready.

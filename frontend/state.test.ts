@@ -929,6 +929,20 @@ describe("queue across song changes", () => {
     expect(resolved.playback.item?.uri).toBe(ytmTrack.uri);
     expect(resolved.pending).toBeUndefined();
   });
+  it("clears the loading spinner when a non-playing playback arrives after the 8s pending window", () => {
+    const requested = reducer(emptyState, { type: "play_requested", track });
+    const expired = {
+      ...requested,
+      pending: { uri: track.uri, at: Date.now() - 8500 },
+    };
+    const idle = reducer(expired, {
+      type: "playback",
+      changed: false,
+      observed_at: Date.now(),
+      playback: { ...emptyState.playback, is_playing: false },
+    });
+    expect(idle.pending).toBeUndefined();
+  });
   it("merges plays and likes per URI in track_facts without clobbering", () => {
     const signedIn = {
       ...emptyState,

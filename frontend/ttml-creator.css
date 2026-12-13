@@ -2279,7 +2279,9 @@
   position: relative;
 }
 .player-bar.creator-mode .player-transport {
+  container-type: inline-size;
   position: relative;
+  min-width: 0;
   max-width: none;
 }
 .player-bar.creator-mode .transport-buttons {
@@ -2312,9 +2314,45 @@
 }
 .creator-wave-row .creator-wave-slot {
   flex: 1;
+  min-width: 0;
 }
 .creator-speed-slot {
   flex-shrink: 0;
+}
+@container (max-width: 440px) {
+  .creator-wave-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .creator-wave-row .creator-wave-slot {
+    flex: none;
+    width: 100%;
+    gap: 8px;
+  }
+  .creator-wave-slot .ttml-bar-wave {
+    height: 24px;
+  }
+  .creator-wave-slot .ttml-bar-time {
+    font-size: 11.5px;
+  }
+  .creator-speed-slot {
+    align-self: center;
+  }
+  .creator-speed {
+    gap: 6px;
+  }
+  .creator-speed input {
+    width: 76px;
+  }
+}
+@container (max-width: 220px) {
+  .creator-wave-slot .ttml-bar-time:last-of-type {
+    display: none;
+  }
+  .creator-speed input {
+    width: 56px;
+  }
 }
 .creator-speed-reset {
   display: grid;
