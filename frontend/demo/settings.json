@@ -6,7 +6,7 @@
   "canvas_lyrics": true,
   "cinema_lyrics": true,
   "cover_animation": true,
-  "experimental_word_sync": true,
+  "experimental_word_sync": false,
   "glass_seek": true,
   "liquid_glass": false,
   "now_playing_width": 416,
