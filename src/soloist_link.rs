@@ -377,7 +377,23 @@ fn run(
     }
     let mut playing: Option<String> = None;
     let mut pending_list: Option<PendingList> = None;
+    // Soloist woken by `activate` resumes its own last queue and drops a
+    // `play` sent before it reports itself active.
+    let mut waking: Option<(ListStart, Instant)> = None;
     while !stop.load(Ordering::Acquire) {
+        if let Some((start, _)) = waking.take_if(|(_, asked)| {
+            flags.active.load(Ordering::Acquire) || asked.elapsed() > Duration::from_secs(3)
+        }) {
+            let message = command("play", json!({"uri": start.uri}));
+            if socket.send(Message::text(message.to_string())).is_err() {
+                return;
+            }
+            pending_list = Some(PendingList {
+                start,
+                sent_at: Instant::now(),
+                sent_ms: unix_ms(),
+            });
+        }
         while let Ok(request) = commands.try_recv() {
             let outgoing = match request {
                 LinkCommand::Control(message) => {
@@ -394,17 +410,23 @@ fn run(
                         )
                     ) {
                         pending_list = None;
+                        waking = None;
                     }
                     message
                 }
                 LinkCommand::StartList(start) => {
-                    if !flags.active.load(Ordering::Acquire)
-                        && socket
+                    pending_list = None;
+                    if !flags.active.load(Ordering::Acquire) {
+                        if socket
                             .send(Message::text(command("activate", json!({})).to_string()))
                             .is_err()
-                    {
-                        return;
+                        {
+                            return;
+                        }
+                        waking = Some((start, Instant::now()));
+                        continue;
                     }
+                    waking = None;
                     let message = command("play", json!({"uri": start.uri}));
                     pending_list = Some(PendingList {
                         start,
@@ -415,6 +437,7 @@ fn run(
                 }
                 LinkCommand::CancelList => {
                     pending_list = None;
+                    waking = None;
                     continue;
                 }
             };
@@ -422,10 +445,14 @@ fn run(
                 return;
             }
         }
-        if pending_list
-            .take_if(|pending| pending.sent_at.elapsed() > Duration::from_secs(10))
-            .is_some()
+        if let Some(pending) =
+            pending_list.take_if(|pending| pending.sent_at.elapsed() > Duration::from_secs(10))
         {
+            crate::native::diagnostic(&format!(
+                "soloist was asked for {} but plays {}",
+                pending.start.uri,
+                playing.as_deref().unwrap_or("nothing")
+            ));
             on_error("Spotify Soloist did not start the selected song. Try playing it again.");
         }
         match socket.read() {
@@ -626,6 +653,10 @@ pub struct ListStart {
 }
 
 impl ListStart {
+    pub fn uri(&self) -> &str {
+        &self.uri
+    }
+
     pub fn for_action(action: &PlayerAction) -> Option<Self> {
         let (uris, offset, position_ms, queued) = match action {
             PlayerAction::PlayUris { uris, offset, .. } => (uris, *offset, 0, [].as_slice()),

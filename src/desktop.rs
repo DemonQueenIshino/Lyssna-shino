@@ -5803,7 +5803,10 @@ fn player(
                     .as_ref()
                     .is_some_and(|link| link.start_list(&start))
             {
-                native::diagnostic("starting picked list through Soloist's local link");
+                native::diagnostic(&format!(
+                    "starting picked list through Soloist's local link at {}",
+                    start.uri()
+                ));
                 return Ok(());
             }
             native::diagnostic(
