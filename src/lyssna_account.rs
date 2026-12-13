@@ -571,18 +571,129 @@ pub fn submit(
     };
     let mut response = send(&body)?;
     if !response.status().is_success() {
-        let rejected = rejection(response);
-        if !drops_apple_credit(&rejected, &mut body) {
-            return Err(submit_failure(rejected));
+        let mut rejected = rejection(response);
+        if drops_apple_credit(&rejected, &mut body) {
+            // Lyssna credits Apple Music only for its word-synced lyrics; a
+            // draft saved from its line-synced ones goes up without the credit.
+            response = send(&body)?;
+            if response.status().is_success() {
+                return Ok(response.json()?);
+            }
+            rejected = rejection(response);
         }
-        // Lyssna credits Apple Music only for its word-synced lyrics; a
-        // draft saved from its line-synced ones goes up without the credit.
-        response = send(&body)?;
-        if !response.status().is_success() {
-            return Err(submit_failure(rejection(response)));
+        if ttml.is_some()
+            && matches!(
+                rejected.code.as_deref(),
+                Some("pending_exists" | "own_open_edit")
+            )
+            && let Some(updated) = update_own_open(client, &token, &body, track)?
+        {
+            return Ok(updated);
         }
+        return Err(submit_failure(rejected));
     }
     Ok(response.json()?)
+}
+
+#[derive(Deserialize)]
+struct OpenSubmission {
+    id: String,
+    song_id: String,
+    status: String,
+    #[serde(default)]
+    instrumental: bool,
+    #[serde(default)]
+    head_revision_id: Option<String>,
+    #[serde(default)]
+    proposed_links: Option<Vec<SongLink>>,
+}
+
+fn with_act_as(path: &str) -> String {
+    match act_as() {
+        Some(act) => format!(
+            "{path}{}as={}",
+            if path.contains('?') { '&' } else { '?' },
+            act.id
+        ),
+        None => path.to_owned(),
+    }
+}
+
+/// The song is already waiting for review because the same account sent it
+/// earlier: the new lyrics replace that submission's instead of being refused.
+fn update_own_open(
+    client: &Client,
+    token: &str,
+    body: &serde_json::Value,
+    track: &Track,
+) -> Result<Option<Submission>> {
+    let mut wanted: Vec<(String, String)> = body["extra_isrcs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|isrc| isrc.as_str())
+        .map(|isrc| ("isrc".to_owned(), isrc.to_owned()))
+        .collect();
+    if let Some(id) = crate::lyssna_lyrics::spotify_id(track) {
+        wanted.push(("spotify".to_owned(), id.to_owned()));
+    }
+    let same_recording = |links: &[SongLink]| {
+        links.iter().any(|link| {
+            wanted
+                .iter()
+                .any(|(platform, id)| *platform == link.platform && *id == link.external_id)
+        })
+    };
+    let open: Vec<OpenSubmission> =
+        get_page(client, token, &with_act_as("/v1/me/submissions?limit=200"))?;
+    let mut matches = Vec::new();
+    for submission in open {
+        if submission.instrumental
+            || submission.head_revision_id.is_none()
+            || !matches!(submission.status.as_str(), "pending" | "changes_requested")
+        {
+            continue;
+        }
+        let linked = submission
+            .proposed_links
+            .as_deref()
+            .is_some_and(same_recording)
+            || {
+                let song: Option<LinkedSong> =
+                    keyed(client.get(format!("{API}/v1/songs/{}", submission.song_id)))
+                        .bearer_auth(token)
+                        .send()
+                        .ok()
+                        .filter(|response| response.status().is_success())
+                        .and_then(|response| response.json().ok());
+                song.is_some_and(|song| same_recording(&song.links))
+            };
+        if linked {
+            matches.push(submission.id);
+        }
+    }
+    let [id] = matches.as_slice() else {
+        if matches.len() > 1 {
+            bail!("More than one of your submissions matches this song");
+        }
+        return Ok(None);
+    };
+    let mut update = serde_json::json!({ "ttml": body["ttml"] });
+    if let Some(at) = body.get("authored_at") {
+        update["authored_at"] = at.clone();
+    }
+    let response = keyed(client.put(format!(
+        "{API}{}",
+        with_act_as(&format!("/v1/submissions/{id}/ttml"))
+    )))
+    .bearer_auth(token)
+    .json(&update)
+    .send()
+    .context("Cannot reach Lyssna")?;
+    if !response.status().is_success() {
+        return Err(submit_failure(rejection(response)));
+    }
+    Ok(Some(response.json()?))
 }
 
 /// Takes the Apple Music credit off `body` when Lyssna refused it because
