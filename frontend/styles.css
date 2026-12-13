@@ -4037,9 +4037,10 @@ small {
 .lyric-line.active + .lyric-line.background-vocal .lyric-letter {
   will-change: transform;
 }
-/* Gecko snaps axis-aligned 2D scale/translate transforms to whole pixels at
-   100% DPI while words settle. A tiny rotation breaks axis alignment so
-   WebRender composites at subpixel precision without affecting Chromium. */
+/* WebRender draws a word with a glow filter about a pixel off once its scale
+   strays from 1, so a settling word flickers a pixel each time its spring
+   crosses rest. A near-identity 3D transform makes it raster the same at
+   every scale. A tiny rotation is not enough. */
 @supports (-moz-appearance: none) {
   .lyrics-display:not(.reduce-motion)
     .lyric-line:is(.active, [data-settling])
@@ -4048,7 +4049,7 @@ small {
     .lyric-line.active
     + .lyric-line.background-vocal
     :is(.lyric-syllable, .lyric-letter) {
-    transform: rotate(0.01deg);
+    transform: perspective(10000px) translateZ(0.01px);
   }
 }
 /* Avoid retaining one compositing layer per animated glyph over live video. */
