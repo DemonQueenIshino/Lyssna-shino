@@ -1,0 +1,24 @@
+/* The demo has one song and no pages behind it: anything that would navigate
+   or needs the native app stays visible but does nothing. */
+.library-panel :is(.library-heading, .library-list) button,
+.service-switch,
+.app-menu-button,
+.history-buttons button,
+.home-button,
+.search-box,
+.whats-new-button,
+.profile-menu-root .avatar,
+.window-controls button,
+.text-link,
+.player-song .cover,
+.canvas-artwork,
+.artist-portrait-open,
+.song-video-button,
+.player-extras :is([title="Queue"], [title="Lyrics popout"], .devices-button, .ttml-button),
+button:is(
+    [title="Load TTML"],
+    [title="Lyrics source"],
+    [title^="Refresh lyrics"]
+  ) {
+  pointer-events: none;
+}

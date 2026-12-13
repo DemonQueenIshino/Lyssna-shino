@@ -4,6 +4,7 @@
 /docs/FEATURES.md
 /target/
 /dist/
+/dist-demo/
 /gen/
 /test-results/
 /playwright-report/
