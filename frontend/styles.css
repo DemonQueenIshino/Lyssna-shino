@@ -1002,6 +1002,9 @@ small {
 }
 /* Spotify's size: a 32px photo in an 8px dark ring. */
 .avatar {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
   width: 48px;
   height: 48px;
   flex-shrink: 0;
@@ -1012,6 +1015,9 @@ small {
   color: #191d13;
   font-size: 13px;
   font-weight: 750;
+}
+.avatar:has(img) {
+  background: light-dark(#e0e0e0, #1f1f1f);
 }
 .window-controls {
   align-self: stretch;

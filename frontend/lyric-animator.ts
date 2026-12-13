@@ -38,11 +38,6 @@ function write(target: Piece, property: string, value: string) {
   target.written.set(property, value);
   target.element.style.setProperty(property, value);
 }
-function unset(target: Piece, property: string) {
-  if (!target.written.has(property)) return;
-  target.written.delete(property);
-  target.element.style.removeProperty(property);
-}
 function clear(target: Piece) {
   for (const property of STYLES) target.element.style.removeProperty(property);
   target.written.clear();
@@ -59,16 +54,12 @@ function show(target: Piece, values: Float64Array, at: number) {
   }
   if (!Number.isNaN(scale)) write(target, "scale", scale.toFixed(4));
   if (!Number.isNaN(lift)) write(target, "translate", `0 ${lift.toFixed(4)}em`);
-  if (!Number.isNaN(radius)) {
-    // Drop the filter pass while a word is not glowing instead of keeping a zero-radius drop-shadow.
-    if (radius < 0.05 || opacity < 0.1) unset(target, "--glow");
-    else
-      write(
-        target,
-        "--glow",
-        `0 0 ${radius.toFixed(2)}px rgb(var(--voice-rgb, 255 255 255) / ${opacity.toFixed(1)}%)`,
-      );
-  }
+  if (!Number.isNaN(radius))
+    write(
+      target,
+      "--glow",
+      `0 0 ${radius.toFixed(2)}px rgb(var(--voice-rgb, 255 255 255) / ${opacity.toFixed(1)}%)`,
+    );
 }
 
 /** Drives syllable springs on rendered lyric lines. Lines being sung, and

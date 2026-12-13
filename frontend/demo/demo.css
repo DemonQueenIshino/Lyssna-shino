@@ -28,6 +28,16 @@ button:is(
   display: none;
 }
 
+/* Inside the scaled demo iframe, per-button GPU layers and hover scaling
+   cause subpixel snapping on the toolbar icons. */
+.lyrics-toolbar .icon-button {
+  will-change: auto;
+  backface-visibility: visible;
+}
+.lyrics-toolbar .icon-button:hover {
+  transform: none;
+}
+
 /* The song page sheet: 1200 by 860 window pixels, centred over the window. */
 .demo-sheet-backdrop {
   position: fixed;
