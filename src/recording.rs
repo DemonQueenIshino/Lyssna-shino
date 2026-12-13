@@ -1,0 +1,170 @@
+//! A song recorded from Spotify Soloist's own audio while it plays, kept in
+//! memory only, placed by song time, as 32-bit float stereo.
+use std::collections::VecDeque;
+use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
+
+pub(crate) const SAMPLE_RATE: u32 = librespot_playback::SAMPLE_RATE;
+const CHANNELS: usize = 2;
+// Gaps this short between recorded stretches are timing jitter, not missing audio.
+const JOIN_FRAMES: usize = SAMPLE_RATE as usize / 100;
+const KEPT_SONGS: usize = 3;
+
+static KEPT: Mutex<VecDeque<Arc<Recording>>> = Mutex::new(VecDeque::new());
+
+/// The song's recording so far, or a new one; only the last few songs stay.
+pub(crate) fn kept(uri: &str, duration_ms: f64) -> Arc<Recording> {
+    let mut kept = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let recording = match kept.iter().position(|recording| recording.uri == uri) {
+        Some(at) => kept.remove(at).expect("position is in range"),
+        None => Arc::new(Recording::new(uri.to_owned(), duration_ms)),
+    };
+    kept.push_front(recording.clone());
+    kept.truncate(KEPT_SONGS);
+    recording
+}
+
+pub(crate) struct Recording {
+    pub(crate) uri: String,
+    samples: RwLock<Vec<f32>>,
+    covered: Mutex<Vec<Range<usize>>>,
+    revision: AtomicU64,
+}
+
+impl Recording {
+    pub(crate) fn new(uri: String, duration_ms: f64) -> Self {
+        let frames = frame_at(duration_ms.max(0.0));
+        Self {
+            uri,
+            samples: RwLock::new(vec![0.0; frames * CHANNELS]),
+            covered: Mutex::new(Vec::new()),
+            revision: AtomicU64::new(0),
+        }
+    }
+
+    pub(crate) fn samples(&self) -> RwLockReadGuard<'_, Vec<f32>> {
+        self.samples
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Writes interleaved stereo starting at song frame `first`; whatever
+    /// falls outside the song is dropped.
+    pub(crate) fn write(&self, first: i64, stereo: &[f32]) {
+        let count = stereo.len() / CHANNELS;
+        let mut samples = self
+            .samples
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let total = samples.len() / CHANNELS;
+        let start = first.max(0) as usize;
+        let end = (first + count as i64).clamp(0, total as i64) as usize;
+        if end <= start {
+            return;
+        }
+        let skip = (start as i64 - first) as usize;
+        samples[start * CHANNELS..end * CHANNELS]
+            .copy_from_slice(&stereo[skip * CHANNELS..(skip + end - start) * CHANNELS]);
+        drop(samples);
+        if let Ok(mut covered) = self.covered.lock() {
+            merge(&mut covered, start..end);
+        }
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
+    /// Recorded stretches in song milliseconds.
+    pub(crate) fn covered_ms(&self) -> Vec<[f64; 2]> {
+        self.covered
+            .lock()
+            .map(|covered| {
+                covered
+                    .iter()
+                    .map(|range| [ms_at(range.start), ms_at(range.end)])
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+pub(crate) fn frame_at(ms: f64) -> usize {
+    (ms / 1000.0 * f64::from(SAMPLE_RATE)).round() as usize
+}
+
+fn ms_at(frame: usize) -> f64 {
+    frame as f64 * 1000.0 / f64::from(SAMPLE_RATE)
+}
+
+fn merge(covered: &mut Vec<Range<usize>>, mut added: Range<usize>) {
+    covered.retain(|range| {
+        let touches =
+            range.start <= added.end + JOIN_FRAMES && added.start <= range.end + JOIN_FRAMES;
+        if touches {
+            added = added.start.min(range.start)..added.end.max(range.end);
+        }
+        !touches
+    });
+    let at = covered.partition_point(|range| range.start < added.start);
+    covered.insert(at, added);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_land_at_their_song_time_and_join_up() {
+        let recording = Recording::new("spotify:track:x".into(), 1000.0);
+        let second = SAMPLE_RATE as i64;
+        recording.write(second / 10, &[0.5; 2 * 441]);
+        recording.write(second / 10 + 441, &[0.25; 2 * 441]);
+        let samples = recording.samples();
+        assert_eq!(samples[(second as usize / 10) * 2], 0.5);
+        assert_eq!(samples[(second as usize / 10 + 441) * 2], 0.25);
+        drop(samples);
+        assert_eq!(recording.covered_ms(), vec![[100.0, 120.0]]);
+    }
+
+    #[test]
+    fn audio_outside_the_song_is_dropped() {
+        let recording = Recording::new("spotify:track:x".into(), 100.0);
+        recording.write(-100, &[1.0; 400]);
+        recording.write(4400, &[1.0; 400]);
+        let samples = recording.samples();
+        assert!(samples[..200].iter().all(|&sample| sample == 1.0));
+        assert_eq!(samples[samples.len() - 1], 1.0);
+        drop(samples);
+        let covered = recording.covered_ms();
+        assert_eq!(covered.len(), 2);
+        assert_eq!(covered[0][0], 0.0);
+    }
+
+    #[test]
+    fn only_the_last_three_songs_are_kept() {
+        let first = kept("spotify:track:keep-a", 100.0);
+        first.write(0, &[1.0; 2]);
+        for song in ["b", "c"] {
+            kept(&format!("spotify:track:keep-{song}"), 100.0);
+        }
+        assert!(Arc::ptr_eq(&first, &kept("spotify:track:keep-a", 100.0)));
+        for song in ["d", "e", "f"] {
+            kept(&format!("spotify:track:keep-{song}"), 100.0);
+        }
+        assert!(!Arc::ptr_eq(&first, &kept("spotify:track:keep-a", 100.0)));
+    }
+
+    #[test]
+    fn nearby_stretches_merge_and_distant_ones_stay_apart() {
+        let mut covered = vec![0..100, 10_000..10_100];
+        merge(&mut covered, 150..300);
+        assert_eq!(covered, vec![0..300, 10_000..10_100]);
+        merge(&mut covered, 5000..5100);
+        assert_eq!(covered, vec![0..300, 5000..5100, 10_000..10_100]);
+    }
+}

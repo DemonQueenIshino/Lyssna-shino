@@ -156,12 +156,12 @@ pub struct Desktop(Arc<Inner>);
 #[derive(Default)]
 struct CreatorFiles {
     next_id: AtomicU32,
-    samples: Mutex<HashMap<u32, Arc<Vec<i16>>>>,
+    samples: Mutex<HashMap<u32, crate::waveform::Pcm>>,
     output: crate::audio::AudioBuffer,
 }
 
 impl CreatorFiles {
-    fn pcm(&self, id: u32) -> Result<Arc<Vec<i16>>> {
+    fn pcm(&self, id: u32) -> Result<crate::waveform::Pcm> {
         lock(&self.samples)?
             .get(&id)
             .cloned()
@@ -277,6 +277,8 @@ fn set_soloist(inner: &Inner, wanted: bool) {
                         }
                     }
                     crate::soloist::set_playing(state.playing);
+                    #[cfg(windows)]
+                    crate::soloist_capture::observe(&state);
                     if state.playing {
                         last_playing = Some(state.clone());
                     }
@@ -6267,7 +6269,7 @@ async fn track_waveform(
     if let Some(id) = audio_id {
         let pcm = state.0.creator_files.pcm(id).map_err(error)?;
         return tauri::async_runtime::spawn_blocking(move || {
-            crate::waveform::pcm_peaks(&pcm, buckets)
+            crate::waveform::with_pcm!(&pcm, |stereo| crate::waveform::pcm_peaks(stereo, buckets))
         })
         .await
         .map_err(|_| "Waveform worker unavailable".to_owned());
@@ -6487,7 +6489,9 @@ async fn track_spectrogram(
     if let Some(id) = audio_id {
         let pcm = state.0.creator_files.pcm(id).map_err(error)?;
         return tauri::async_runtime::spawn_blocking(move || {
-            crate::waveform::pcm_spectrogram(&pcm, from_ms, to_ms, columns, rows)
+            crate::waveform::with_pcm!(&pcm, |stereo| {
+                crate::waveform::pcm_spectrogram(stereo, from_ms, to_ms, columns, rows)
+            })
         })
         .await
         .map(tauri::ipc::Response::new)
@@ -6592,7 +6596,9 @@ async fn track_onsets(
     let controls = state.0.controls.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let (onsets, audio_ms) = match file {
-            Some(pcm) => crate::waveform::pcm_onsets(&pcm),
+            Some(pcm) => {
+                crate::waveform::with_pcm!(&pcm, |stereo| crate::waveform::pcm_onsets(stereo))
+            }
             None => crate::waveform::track_onsets(&controls.session()?, &uri)?,
         };
         Ok::<_, anyhow::Error>(TrackOnsets {
@@ -6614,8 +6620,24 @@ async fn play_clip(
     uri: String,
     from_ms: f64,
     to_ms: f64,
+    audio_id: Option<u32>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<(), String> {
+    if let Some(id) = audio_id {
+        let pcm = state.0.creator_files.pcm(id).map_err(error)?;
+        let output = creator_output(&state)?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            let samples = crate::waveform::with_pcm!(pcm, |stereo| {
+                crate::waveform::pcm_clip(stereo, from_ms, to_ms)
+            });
+            output
+                .play_clip(samples)
+                .map_err(|error| anyhow::anyhow!("{error}"))
+        })
+        .await
+        .map_err(|_| "Clip worker unavailable".to_owned())?
+        .map_err(error);
+    }
     if let Some(video_id) = crate::providers::strip_ytm_track_uri(&uri).map(str::to_owned) {
         let bridge = state.0.ytm_bridge.clone();
         return tauri::async_runtime::spawn_blocking(move || -> Result<()> {
@@ -6670,7 +6692,7 @@ async fn creator_load_audio(
     let audio_id = files.next_id.fetch_add(1, Ordering::Relaxed);
     lock(&files.samples)
         .map_err(error)?
-        .insert(audio_id, Arc::new(pcm));
+        .insert(audio_id, crate::waveform::Pcm::Decoded(Arc::new(pcm)));
     Ok(CreatorFile {
         audio_id,
         duration_ms,
@@ -6682,10 +6704,84 @@ fn creator_release_audio(
     audio_id: u32,
     state: State<'_, Desktop>,
 ) -> std::result::Result<(), String> {
-    lock(&state.0.creator_files.samples)
+    let removed = lock(&state.0.creator_files.samples)
         .map_err(error)?
         .remove(&audio_id);
+    #[cfg(windows)]
+    if let Some(crate::waveform::Pcm::Recorded(recording)) = removed {
+        crate::soloist_capture::stop(&recording);
+    }
+    #[cfg(not(windows))]
+    drop(removed);
     Ok(())
+}
+
+/// Lyssna's player output, or the editor's own one while Soloist plays.
+fn creator_output(
+    state: &State<'_, Desktop>,
+) -> std::result::Result<crate::audio::AudioBuffer, String> {
+    if let Ok(output) = state.0.controls.audio_buffer() {
+        return Ok(output);
+    }
+    let output = state.0.creator_files.output.clone();
+    output.output.request(
+        lock(&state.0.snapshot)
+            .map_err(error)?
+            .settings
+            .audio_output
+            .clone(),
+    );
+    Ok(output)
+}
+
+#[tauri::command]
+fn creator_record_soloist(
+    uri: String,
+    duration_ms: f64,
+    state: State<'_, Desktop>,
+) -> std::result::Result<CreatorFile, String> {
+    #[cfg(windows)]
+    {
+        let recording = crate::recording::kept(&uri, duration_ms);
+        let files = &state.0.creator_files;
+        let audio_id = files.next_id.fetch_add(1, Ordering::Relaxed);
+        lock(&files.samples)
+            .map_err(error)?
+            .insert(audio_id, crate::waveform::Pcm::Recorded(recording.clone()));
+        crate::soloist_capture::record(Some(recording));
+        Ok(CreatorFile {
+            audio_id,
+            duration_ms,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (uri, duration_ms, state);
+        Err("Recording Soloist needs Windows".to_owned())
+    }
+}
+
+#[derive(Serialize)]
+struct CreatorRecording {
+    revision: u64,
+    covered: Vec<[f64; 2]>,
+}
+
+#[tauri::command]
+fn creator_recording(
+    audio_id: u32,
+    state: State<'_, Desktop>,
+) -> std::result::Result<CreatorRecording, String> {
+    match state.0.creator_files.pcm(audio_id).map_err(error)? {
+        crate::waveform::Pcm::Recorded(recording) => Ok(CreatorRecording {
+            revision: recording.revision(),
+            covered: recording.covered_ms(),
+        }),
+        crate::waveform::Pcm::Decoded(pcm) => Ok(CreatorRecording {
+            revision: 0,
+            covered: vec![[0.0, crate::waveform::pcm_duration(pcm.as_slice())]],
+        }),
+    }
 }
 
 /// Plays decoded audio through Lyssna's own output with pitch-preserving speed.
@@ -6702,21 +6798,7 @@ async fn creator_play(
     let controls = state.0.controls.clone();
     let file = if let Some(id) = audio_id {
         let pcm = state.0.creator_files.pcm(id).map_err(error)?;
-        let output = match controls.audio_buffer() {
-            Ok(output) => output,
-            Err(_) => {
-                let output = state.0.creator_files.output.clone();
-                output.output.request(
-                    lock(&state.0.snapshot)
-                        .map_err(error)?
-                        .settings
-                        .audio_output
-                        .clone(),
-                );
-                output
-            }
-        };
-        Some((pcm, output))
+        Some((pcm, creator_output(&state)?))
     } else {
         None
     };
@@ -6725,7 +6807,10 @@ async fn creator_play(
         let (pcm, output) = match file {
             Some(file) => file,
             None => (
-                crate::waveform::track_pcm(&controls.session()?, &uri)?,
+                crate::waveform::Pcm::Decoded(crate::waveform::track_pcm(
+                    &controls.session()?,
+                    &uri,
+                )?),
                 controls.audio_buffer()?,
             ),
         };
@@ -12384,6 +12469,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             creator_play,
             creator_prepare,
             creator_load_audio,
+            creator_record_soloist,
+            creator_recording,
             creator_release_audio,
             genius_lyrics,
             genius_align,

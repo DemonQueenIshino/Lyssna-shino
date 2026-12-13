@@ -92,9 +92,9 @@ pub(crate) fn track_peaks(session: &Session, uri: &str, buckets: usize) -> Resul
 }
 
 // Interleaved stereo, 16-bit to keep two whole songs small.
-type Pcm = (String, Arc<Vec<i16>>);
+type KeptPcm = (String, Arc<Vec<i16>>);
 // Held while decoding so tiles asked for together share one decode.
-static PCM: Mutex<VecDeque<Pcm>> = Mutex::new(VecDeque::new());
+static PCM: Mutex<VecDeque<KeptPcm>> = Mutex::new(VecDeque::new());
 
 pub(crate) fn track_pcm(session: &Session, uri: &str) -> Result<Arc<Vec<i16>>> {
     let mut kept = PCM
@@ -130,8 +130,49 @@ pub(crate) fn track_spectrogram(
     ))
 }
 
-pub(crate) fn pcm_spectrogram(
-    stereo: &[i16],
+/// Audio the TTML Creator works from: a song or file decoded to 16-bit, or
+/// a recording of Soloist kept as 32-bit float.
+#[derive(Clone)]
+pub(crate) enum Pcm {
+    Decoded(Arc<Vec<i16>>),
+    Recorded(Arc<crate::recording::Recording>),
+}
+
+/// Runs `$body` with `$stereo` bound to the samples, whichever format they are in.
+macro_rules! with_pcm {
+    ($pcm:expr, |$stereo:ident| $body:expr) => {
+        match $pcm {
+            $crate::waveform::Pcm::Decoded(decoded) => {
+                let $stereo = decoded.as_slice();
+                $body
+            }
+            $crate::waveform::Pcm::Recorded(recorded) => {
+                let samples = recorded.samples();
+                let $stereo = samples.as_slice();
+                $body
+            }
+        }
+    };
+}
+pub(crate) use with_pcm;
+
+pub(crate) trait Sample: Copy {
+    /// The sample as a fraction of full scale.
+    fn level(self) -> f32;
+}
+impl Sample for i16 {
+    fn level(self) -> f32 {
+        f32::from(self) / FULL_SCALE
+    }
+}
+impl Sample for f32 {
+    fn level(self) -> f32 {
+        self
+    }
+}
+
+pub(crate) fn pcm_spectrogram<S: Sample>(
+    stereo: &[S],
     from_ms: f64,
     to_ms: f64,
     columns: usize,
@@ -152,18 +193,18 @@ pub(crate) fn decode_creator_file(bytes: Vec<u8>) -> Result<Vec<i16>> {
     Ok(pcm)
 }
 
-pub(crate) fn pcm_duration(stereo: &[i16]) -> f64 {
+pub(crate) fn pcm_duration<S>(stereo: &[S]) -> f64 {
     (stereo.len() / CHANNELS) as f64 * 1000.0 / f64::from(librespot_playback::SAMPLE_RATE)
 }
 
-pub(crate) fn pcm_peaks(stereo: &[i16], buckets: usize) -> Vec<u8> {
+pub(crate) fn pcm_peaks<S: Sample>(stereo: &[S], buckets: usize) -> Vec<u8> {
     let buckets = buckets.clamp(1, 8000);
     let mut peaks = vec![0.0f64; buckets];
     let count = stereo.len() / CHANNELS;
-    for (frame, samples) in stereo.chunks_exact(CHANNELS).enumerate() {
+    for (frame, samples) in stereo.as_chunks::<CHANNELS>().0.iter().enumerate() {
         let slot = frame * buckets / count;
         for &sample in samples {
-            peaks[slot] = peaks[slot].max(f64::from(sample).abs());
+            peaks[slot] = peaks[slot].max(f64::from(sample.level().abs() * FULL_SCALE));
         }
     }
     display_peaks(peaks)
@@ -189,7 +230,7 @@ pub(crate) fn track_onsets(session: &Session, uri: &str) -> Result<(Vec<crate::b
     Ok(pcm_onsets(&stereo))
 }
 
-pub(crate) fn pcm_onsets(stereo: &[i16]) -> (Vec<crate::beat::Onset>, u64) {
+pub(crate) fn pcm_onsets<S: Sample>(stereo: &[S]) -> (Vec<crate::beat::Onset>, u64) {
     let mono = mono_of(stereo);
     let rate = librespot_playback::SAMPLE_RATE;
     (
@@ -208,13 +249,17 @@ pub(crate) fn track_clip(
     to_ms: f64,
 ) -> Result<Vec<f32>> {
     let stereo = track_pcm(session, uri)?;
+    Ok(pcm_clip(stereo.as_slice(), from_ms, to_ms))
+}
+
+pub(crate) fn pcm_clip<S: Sample>(stereo: &[S], from_ms: f64, to_ms: f64) -> Vec<f32> {
     let to_ms = to_ms.min(from_ms + LONGEST_CLIP_MS);
-    Ok(faded(
-        stereo[frames(&stereo, from_ms, to_ms)]
+    faded(
+        stereo[frames(stereo, from_ms, to_ms)]
             .iter()
-            .map(|&sample| f32::from(sample) / FULL_SCALE)
+            .map(|&sample| sample.level())
             .collect(),
-    ))
+    )
 }
 
 const LONGEST_CLIP_MS: f64 = 60_000.0;
@@ -225,7 +270,7 @@ const FULL_SCALE: f32 = 32768.0;
 const EDGE_FRAMES: usize = librespot_playback::SAMPLE_RATE as usize * 3 / 1000;
 
 /// Sample indexes of whole frames from `from_ms` to `to_ms`.
-fn frames(stereo: &[i16], from_ms: f64, to_ms: f64) -> Range<usize> {
+fn frames<S>(stereo: &[S], from_ms: f64, to_ms: f64) -> Range<usize> {
     let rate = f64::from(librespot_playback::SAMPLE_RATE);
     let count = stereo.len() / CHANNELS;
     let at = |ms: f64| ((ms.max(0.0) / 1000.0 * rate).round() as usize).min(count);
@@ -246,13 +291,10 @@ fn faded(mut stereo: Vec<f32>) -> Vec<f32> {
     stereo
 }
 
-fn mono_of(stereo: &[i16]) -> Vec<f32> {
+fn mono_of<S: Sample>(stereo: &[S]) -> Vec<f32> {
     stereo
         .chunks(CHANNELS)
-        .map(|pair| {
-            pair.iter().map(|&sample| f32::from(sample)).sum::<f32>()
-                / (pair.len() as f32 * FULL_SCALE)
-        })
+        .map(|pair| pair.iter().map(|&sample| sample.level()).sum::<f32>() / pair.len() as f32)
         .collect()
 }
 

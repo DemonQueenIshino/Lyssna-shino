@@ -20679,6 +20679,110 @@ test("TTML Creator plays the song itself, slowed, while Spotify Soloist plays", 
     .toEqual(["seek", "play"]);
 });
 
+test("TTML Creator records Spotify Soloist and slows down what it has heard", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const clone = window.structuredClone;
+    window.structuredClone = ((value: any, options?: any) => {
+      const copy = clone(value, options);
+      if (copy && typeof copy === "object" && "local_device_name" in copy) {
+        copy.settings = { ...copy.settings, soloist: true };
+        copy.soloist = { state: "ready" };
+      }
+      return copy;
+    }) as typeof structuredClone;
+  });
+  await startClient(page);
+  const song = {
+    id: "0123456789abcdefghijkl",
+    uri: "spotify:track:0123456789abcdefghijkl",
+    name: "Come & Go (with Marshmello)",
+    artists: [{ id: "a", name: "Juice WRLD" }],
+    album: { id: "0123456789abcdefghijkl", name: "Album", images: [] },
+    duration_ms: 180000,
+  };
+  await page.evaluate((song) => {
+    const test = (window as any).__clientTest;
+    test.answers = {
+      ...test.answers,
+      creator_record_soloist: { audioId: 7, durationMs: 180000 },
+      creator_recording: { revision: 3, covered: [[0, 60000]] },
+    };
+    test.emit({
+      type: "playback",
+      changed: true,
+      observed_at: Date.now(),
+      playback: {
+        is_playing: true,
+        progress_ms: 3000,
+        shuffle_state: false,
+        repeat_state: "off",
+        device: { name: "Lyssna Player", id: "soloist", is_active: true },
+        item: song,
+      },
+    });
+  }, song);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  const calls = (command: string) =>
+    page.evaluate(
+      (command) =>
+        (window as any).__clientTest.commands
+          .filter((entry: any) => entry.command === command)
+          .map((entry: any) => entry.args),
+      command,
+    );
+  const transport = async (from: number) =>
+    (await calls("player"))
+      .map((args: any) => args.request)
+      .slice(from)
+      .filter((request: any) => request.command !== "repeat");
+  const before = (await calls("player")).length;
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  // Soloist keeps playing at 1× while Lyssna records it.
+  // React's development remount asks twice; both get the same recording.
+  await expect
+    .poll(async () => (await calls("creator_record_soloist")).at(-1))
+    .toEqual({ uri: song.uri, durationMs: 180000 });
+  await expect
+    .poll(async () => (await calls("track_waveform")).at(-1)?.audioId)
+    .toBe(7);
+  await page.waitForTimeout(300);
+  expect(await transport(before)).toEqual([]);
+  expect(await calls("creator_prepare")).toEqual([]);
+  expect(await calls("creator_play")).toEqual([]);
+
+  // Slowing down plays the recording itself, from where Soloist was.
+  const bar = page.locator(".player-bar");
+  const speed = bar.getByRole("slider", { name: "Playback speed" });
+  await expect(speed).toBeEnabled();
+  await speed.fill("0.5");
+  await expect.poll(() => calls("creator_play")).toHaveLength(1);
+  const [slowed] = await calls("creator_play");
+  expect(slowed.audioId).toBe(7);
+  expect(slowed.speed).toBe(50);
+  expect(slowed.fromMs).toBeGreaterThanOrEqual(3000);
+  expect(await transport(before)).toEqual([{ command: "pause" }]);
+
+  // Back at 1×, Soloist plays on from there.
+  const handing = (await calls("player")).length;
+  await bar.getByRole("button", { name: "Reset playback speed" }).dblclick();
+  await expect
+    .poll(async () =>
+      (await transport(handing)).map((request: any) => request.command),
+    )
+    .toEqual(["seek", "play"]);
+  expect(await calls("creator_prepare")).toEqual([]);
+});
+
 test("TTML Creator puts a waveform and speed in the player bar", async ({
   page,
 }) => {

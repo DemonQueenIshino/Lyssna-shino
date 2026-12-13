@@ -64,6 +64,7 @@ pub mod process_priority;
 pub mod provider;
 pub mod providers;
 mod reconnect;
+mod recording;
 pub mod rename;
 pub mod resume;
 pub mod search;
@@ -71,6 +72,8 @@ pub mod settings_transfer;
 #[cfg(windows)]
 pub mod setup;
 pub mod soloist;
+#[cfg(windows)]
+mod soloist_capture;
 pub mod soloist_link;
 pub mod spotify;
 mod time_stretch;

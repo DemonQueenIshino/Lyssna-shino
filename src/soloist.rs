@@ -757,6 +757,12 @@ pub fn crossfades() -> bool {
 
 static PREFS_CHANGED: AtomicBool = AtomicBool::new(false);
 static PLAYING: AtomicBool = AtomicBool::new(false);
+static PROCESS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The running Soloist's process id, for recording its audio.
+pub fn process_id() -> Option<u32> {
+    Some(PROCESS.load(Ordering::Acquire)).filter(|&id| id != 0)
+}
 
 /// Soloist reads its prefs only at start, so a changed setting restarts it
 /// once nothing is playing; Play then resumes the last song.
@@ -932,6 +938,7 @@ fn supervise(status: &Mutex<Status>, stop: &AtomicBool) {
         if let Some(job) = &job {
             job.assign(&child);
         }
+        PROCESS.store(child.id(), Ordering::Release);
         let started = Instant::now();
         let mut seed_restart = false;
         PREFS_CHANGED.store(false, Ordering::Release);

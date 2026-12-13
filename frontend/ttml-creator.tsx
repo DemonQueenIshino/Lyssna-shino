@@ -1,9 +1,6 @@
 import { clippedTitle } from "./clipped-title";
 import { artistNames, voicesOf } from "./song-parts";
-import {
-  resolveSongVoices,
-  voiceStyleFor,
-} from "./voice-colors";
+import { resolveSongVoices, voiceStyleFor } from "./voice-colors";
 import {
   type CSSProperties,
   type DragEvent as ReactDragEvent,
@@ -282,9 +279,7 @@ type LineDrag = {
   selected: ReadonlySet<number>;
   hasHeading: boolean;
 };
-type Drag =
-  | LineDrag
-  | { kind: "word" | "space"; at: Cursor; group?: Cursor[] };
+type Drag = LineDrag | { kind: "word" | "space"; at: Cursor; group?: Cursor[] };
 
 const firstHalf = (event: ReactDragEvent, vertical: boolean) => {
   const box = event.currentTarget.getBoundingClientRect();
@@ -611,6 +606,87 @@ export function TtmlCreator({
       );
     };
   }, [loadedAudioId]);
+  // Over Soloist the creator works from a recording of what Soloist plays,
+  // made as the song plays and kept in memory.
+  const recordUri =
+    state.settings.soloist && !audioFile ? audioTrack : undefined;
+  const recordDuration = track?.duration_ms ?? 0;
+  const [recording, setRecording] = useState<{
+    uri: string;
+    audioId?: number;
+  }>();
+  useEffect(() => {
+    if (!recordUri || !recordDuration) return;
+    let current = true;
+    let id: number | undefined;
+    rpc<{ audioId: number }>("creator_record_soloist", {
+      uri: recordUri,
+      durationMs: recordDuration,
+    })
+      .then((file) => {
+        id = file.audioId;
+        if (current) setRecording({ uri: recordUri, audioId: file.audioId });
+        else
+          void rpc("creator_release_audio", { audioId: id }).catch(
+            () => undefined,
+          );
+      })
+      .catch(() => current && setRecording({ uri: recordUri }));
+    return () => {
+      current = false;
+      setRecording(undefined);
+      if (id !== undefined)
+        void rpc("creator_release_audio", { audioId: id }).catch(
+          () => undefined,
+        );
+    };
+  }, [recordUri, recordDuration]);
+  const recordingId =
+    recording?.uri === recordUri ? recording?.audioId : undefined;
+  const awaitingRecording = !!recordUri && recording?.uri !== recordUri;
+  const [recorded, setRecorded] = useState<{
+    audioId: number;
+    revision: number;
+    covered: [number, number][];
+  }>();
+  useEffect(() => {
+    if (recordingId === undefined) return;
+    let current = true;
+    const poll = () =>
+      rpc<{ revision: number; covered: [number, number][] }>(
+        "creator_recording",
+        { audioId: recordingId },
+      )
+        .then((found) => {
+          if (!current) return;
+          setRecorded((previous) =>
+            previous?.audioId === recordingId &&
+            previous.revision === found.revision
+              ? previous
+              : { audioId: recordingId, ...found },
+          );
+        })
+        .catch(() => undefined);
+    void poll();
+    const timer = window.setInterval(poll, 2000);
+    return () => {
+      current = false;
+      window.clearInterval(timer);
+    };
+  }, [recordingId]);
+  const coverage = recorded?.audioId === recordingId ? recorded : undefined;
+  const coverageRef = useRef(coverage);
+  coverageRef.current = coverage;
+  // Within a word's length of a recorded stretch's edge still counts.
+  const recordedOver = useCallback(
+    (from: number, to = from) =>
+      !!coverageRef.current?.covered.some(
+        ([start, end]) => start <= from + 50 && end >= to - 50,
+      ),
+    [],
+  );
+  const recordingOver = recordingId !== undefined;
+  const [slowed, setSlowed] = useState(false);
   const lyssnaHasLyrics =
     hasLyrics(state, track) && state.lyrics?.source === "lyssna";
   // Soloist can briefly show no device, so once the creator holds the song
@@ -628,11 +704,16 @@ export function TtmlCreator({
     !!track && (playing ? playing.uri === track.uri : holding.current);
   const [ownFailed, setOwnFailed] = useState(false);
   const ownFailedRef = useRef(false);
-  holding.current = soloist && keeps && !ownFailed;
+  holding.current =
+    soloist &&
+    keeps &&
+    !ownFailed &&
+    !awaitingRecording &&
+    (!recordingOver || slowed);
   const own = useCreatorPlayer({
     active: holding.current || !!audioFile,
     uri: trackUri,
-    audioId,
+    audioId: audioId ?? (recordingOver ? recordingId : undefined),
     durationMs: audioDuration,
     volume: state.settings.volume_percent ?? 100,
     onFailed: (error) => {
@@ -650,6 +731,25 @@ export function TtmlCreator({
   });
   // File playback and playback over Soloist use the creator's own clock.
   const local = own.active;
+  useEffect(() => {
+    setSlowed(false);
+  }, [recordingId]);
+  useEffect(() => {
+    if (!local && !slowed && recordingOver && own.rate !== 1) own.setRate(1);
+  }, [local, slowed, recordingOver, own]);
+  // Slowed playback reaches audio Soloist hasn't played yet; Soloist plays
+  // it at 1× instead, which records it.
+  useEffect(() => {
+    if (!local || !slowed || !own.playing) return;
+    const timer = window.setInterval(() => {
+      if (recordedOver(own.read())) return;
+      setSlowed(false);
+      notify(
+        "Soloist hasn't played this part yet, so it plays at 1× now. Once it has, you can slow it down.",
+      );
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [local, slowed, own.playing, own.read, recordedOver, notify]);
   const position = (local ? own.position : clock.position) + heard;
   const readClock = local ? own.read : clock.read;
   const read = useCallback(
@@ -759,7 +859,11 @@ export function TtmlCreator({
   // asks Genius for its sections once, without a word to the user either
   // way, and only lands while the draft is still untouched.
   const quietSections = useRef(new Set<string>());
-  const sectionQuietly = (song: Track, seeded: CreatorLine[], again = false) => {
+  const sectionQuietly = (
+    song: Track,
+    seeded: CreatorLine[],
+    again = false,
+  ) => {
     if (signedOut) return;
     if (quietSections.current.has(song.uri) && !again) return;
     quietSections.current.add(song.uri);
@@ -1035,8 +1139,7 @@ export function TtmlCreator({
   }, [position, here, audioFile, isPlaying, track, onPlayer]);
 
   const setLines = useCallback(
-    (next: CreatorLine[] | ((previous: CreatorLine[]) => CreatorLine[])) =>
-    {
+    (next: CreatorLine[] | ((previous: CreatorLine[]) => CreatorLine[])) => {
       const previous = linesNow.current;
       const value = joinHyphenated(
         typeof next === "function" ? next(previous) : next,
@@ -1552,9 +1655,7 @@ export function TtmlCreator({
     field: "part" | "singer";
   } | null>(null);
   const [splitting, setSplitting] = useState<Cursor | null>(null);
-  const [splittingReading, setSplittingReading] = useState<Cursor | null>(
-    null,
-  );
+  const [splittingReading, setSplittingReading] = useState<Cursor | null>(null);
   const [replacing, setReplacing] = useState<Cursor | null>(null);
   const [addingArtist, setAddingArtist] = useState<
     | {
@@ -1926,9 +2027,7 @@ export function TtmlCreator({
     });
   };
   const canJoinSection = (moving: LineDrag, index: number) =>
-    !!lines[index]?.part &&
-    !moving.hasHeading &&
-    !moving.selected.has(index);
+    !!lines[index]?.part && !moving.hasHeading && !moving.selected.has(index);
   const landLines = (
     event: ReactDragEvent,
     moving: LineDrag,
@@ -1943,7 +2042,10 @@ export function TtmlCreator({
     setLines(result.lines);
     setPicked(
       new Set(
-        Array.from({ length: result.count }, (_, index) => result.start + index),
+        Array.from(
+          { length: result.count },
+          (_, index) => result.start + index,
+        ),
       ),
     );
     pickedFrom.current = result.order.indexOf(moving.line);
@@ -1958,11 +2060,7 @@ export function TtmlCreator({
     lines.map((line, index) => {
       const voice = lineVoice(lines, index);
       const sungFor = (at: number) =>
-        at === TOGETHER
-          ? "together"
-          : at >= 0
-            ? voiceStyleFor(at)
-            : undefined;
+        at === TOGETHER ? "together" : at >= 0 ? voiceStyleFor(at) : undefined;
       return {
         section: line.part,
         section_singer: line.singer,
@@ -2115,9 +2213,7 @@ export function TtmlCreator({
           : []),
         {
           label:
-            targets.length > 1
-              ? "Add artist to words…"
-              : "Add artist to word…",
+            targets.length > 1 ? "Add artist to words…" : "Add artist to word…",
           run: () =>
             setAddingArtist({
               kind: "word",
@@ -2190,7 +2286,7 @@ export function TtmlCreator({
       const wordsOf = (line: CreatorLine): ReviewQuoteWord[] => {
         const words: ReviewQuoteWord[] = [];
         const lineStart = lineSpan(line)?.start;
-        for (let at = 0; at < line.units.length; ) {
+        for (let at = 0; at < line.units.length;) {
           const { end } = wordBounds(line.units, at);
           const parts = line.units.slice(at, end);
           words.push({
@@ -2564,7 +2660,10 @@ export function TtmlCreator({
     setLines(seeded);
     setText(toText(seeded));
     setCursor({ line: 0, unit: 0 });
-    if (track && (state.lyrics.source === "apple_music" || state.lyrics.apple_original))
+    if (
+      track &&
+      (state.lyrics.source === "apple_music" || state.lyrics.apple_original)
+    )
       sectionQuietly(track, seeded, true);
   };
 
@@ -2649,6 +2748,12 @@ export function TtmlCreator({
         own.play(range.start, range.end);
         return;
       }
+      if (recordingOver && !recordedOver(range.start, range.end)) {
+        notify(
+          "Soloist hasn't played this part yet. Play it once and you can replay it here.",
+        );
+        return;
+      }
       setClipping(null);
       if (state.playback.is_playing) onPlayer({ command: "pause" });
       seek(range.start);
@@ -2657,6 +2762,7 @@ export function TtmlCreator({
         uri: track.uri,
         fromMs: range.start,
         toMs: range.end,
+        audioId: recordingOver ? recordingId : undefined,
       })
         .then(() => {
           if (asked !== clipAsked.current) return;
@@ -2675,6 +2781,9 @@ export function TtmlCreator({
       notify,
       local,
       own,
+      recordingOver,
+      recordingId,
+      recordedOver,
     ],
   );
   useEffect(() => {
@@ -2692,11 +2801,25 @@ export function TtmlCreator({
   );
   const changeSpeed = useCallback(
     (next: number) => {
-      if (local) own.setRate(next);
+      if (recordingOver) {
+        if (next === 1) {
+          if (local) setSlowed(false);
+          else own.setRate(1);
+          return;
+        }
+        if (!local && !recordedOver(clock.read())) {
+          notify(
+            "Soloist hasn't played this part yet. Play it at 1× once, then slow it down.",
+          );
+          return;
+        }
+        own.setRate(next);
+        setSlowed(true);
+      } else if (local) own.setRate(next);
       else if (native)
         void onSpeed(next).catch((error) => notify(String(error), true));
     },
-    [onSpeed, notify, local, native, own],
+    [onSpeed, notify, local, native, own, recordingOver, recordedOver, clock],
   );
   const [speedDraft, setSpeedDraft] = useState<number | null>(null);
   const speedTimer = useRef(0);
@@ -2770,10 +2893,7 @@ export function TtmlCreator({
   const typedIn = useRef<HTMLInputElement>(undefined);
   useEffect(() => {
     const remember = (event: Event) => {
-      if (
-        isTextInput(event.target) &&
-        event.target.closest(".ttml-creator")
-      )
+      if (isTextInput(event.target) && event.target.closest(".ttml-creator"))
         typedIn.current = event.target;
     };
     const forget = (event: FocusEvent) => {
@@ -3224,10 +3344,18 @@ export function TtmlCreator({
     [lines, position],
   );
   const [peaks, setPeaks] = useState<{
+    key?: string;
     source: string;
     values: Uint8Array;
   } | null>(null);
-  const waveformSource = audioId === undefined ? trackUri : `file:${audioId}`;
+  const shownAudioId = audioId ?? recordingId;
+  const waveformKey =
+    shownAudioId === undefined ? trackUri : `file:${shownAudioId}`;
+  // A growing recording reloads its waveform as more of it is heard.
+  const waveformSource =
+    audioId === undefined && recordingOver
+      ? `${waveformKey}@${coverage?.revision ?? 0}`
+      : waveformKey;
   const [spectrogram, setSpectrogram] = useState(
     () => readStorage(SPECTROGRAM_KEY) === "1",
   );
@@ -3240,18 +3368,24 @@ export function TtmlCreator({
       !playbar?.wave ||
       !trackUri ||
       !waveformSource ||
+      awaitingRecording ||
       peaks?.source === waveformSource
     )
       return;
     let current = true;
     let retry: number | undefined;
     const load = (attempt: number) =>
-      rpc<number[]>("track_waveform", { uri: trackUri, audioId, buckets: 2400 })
+      rpc<number[]>("track_waveform", {
+        uri: trackUri,
+        audioId: shownAudioId,
+        buckets: 2400,
+      })
         .then(
           (values) =>
             current &&
             Array.isArray(values) &&
             setPeaks({
+              key: waveformKey,
               source: waveformSource,
               values: Uint8Array.from(values),
             }),
@@ -3269,8 +3403,16 @@ export function TtmlCreator({
       current = false;
       window.clearTimeout(retry);
     };
-  }, [playbar?.wave, trackUri, audioId, waveformSource, peaks?.source]);
-  const spectral = spectrogram && !!track;
+  }, [
+    playbar?.wave,
+    trackUri,
+    shownAudioId,
+    waveformKey,
+    waveformSource,
+    awaitingRecording,
+    peaks?.source,
+  ]);
+  const spectral = spectrogram && !!track && !awaitingRecording;
   const barSpans = useMemo(
     () =>
       lines.flatMap((line, index) => {
@@ -3430,7 +3572,12 @@ export function TtmlCreator({
       .then((lyrics) => {
         const canonical = fromLyrics(lyrics);
         const loaded = open.offsetMs
-          ? shiftLines(canonical, new Set(canonical.keys()), open.offsetMs, false)
+          ? shiftLines(
+              canonical,
+              new Set(canonical.keys()),
+              open.offsetMs,
+              false,
+            )
           : canonical;
         setLines(loaded);
         setText(toText(loaded));
@@ -3666,7 +3813,8 @@ export function TtmlCreator({
         ttml: renderReviewTtml(draft) ?? ttml(draft),
         track,
         reviewIsrc: reviewTtml === undefined ? undefined : reviewEdit?.isrc,
-        spotifyUri: reviewTtml === undefined ? undefined : reviewEdit?.spotifyUri,
+        spotifyUri:
+          reviewTtml === undefined ? undefined : reviewEdit?.spotifyUri,
         authoredAt: savedAt ? new Date(savedAt).toISOString() : undefined,
         appleOriginal,
       });
@@ -4954,11 +5102,15 @@ export function TtmlCreator({
                                     }
                                     onBlur={(event) => {
                                       const raw = event.currentTarget.value;
-                                      const value = editsReading ? raw.trim() : raw;
+                                      const value = editsReading
+                                        ? raw.trim()
+                                        : raw;
                                       setInline(null);
                                       if (value === shownText) return;
                                       if (editsReading)
-                                        setLines(setUnitRoman(lines, at, value));
+                                        setLines(
+                                          setUnitRoman(lines, at, value),
+                                        );
                                       else commitWord(at, value);
                                     }}
                                     onKeyDown={(event) => {
@@ -5134,9 +5286,14 @@ export function TtmlCreator({
       )}
       {spectral && (
         <TtmlSpectrogram
-          key={audioId}
+          key={shownAudioId}
           uri={track.uri}
-          audioId={audioId}
+          audioId={shownAudioId}
+          covered={
+            audioId === undefined && recordingOver
+              ? (coverage?.covered ?? [])
+              : undefined
+          }
           duration={audioDuration}
           position={shownPosition}
           playing={isPlaying || !!clipping}
@@ -5262,7 +5419,9 @@ export function TtmlCreator({
       {splittingReading &&
         lines[splittingReading.line]?.units[splittingReading.unit]?.roman && (
           <ReadingSplitDialog
-            word={lines[splittingReading.line].units[splittingReading.unit].text}
+            word={
+              lines[splittingReading.line].units[splittingReading.unit].text
+            }
             reading={
               lines[splittingReading.line].units[splittingReading.unit].roman!
             }
@@ -5379,9 +5538,7 @@ export function TtmlCreator({
           <TtmlWave
             position={shownPosition}
             duration={audioDuration}
-            peaks={
-              peaks && peaks.source === waveformSource ? peaks.values : null
-            }
+            peaks={peaks && peaks.key === waveformKey ? peaks.values : null}
             spans={barSpans}
             onSeek={seek}
           />,
@@ -5393,7 +5550,7 @@ export function TtmlCreator({
             speed={shownSpeed}
             min={MIN_SPEED}
             max={MAX_SPEED}
-            enabled={native || local}
+            enabled={native || local || recordingOver}
             onSpeed={(value) => slideSpeed(clampSpeed(value))}
           />,
           playbar.speed,

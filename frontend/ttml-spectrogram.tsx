@@ -131,11 +131,29 @@ export function rulerStep(zoom: number) {
 }
 
 const tiles = new Map<string, Uint16Array>();
+// A recording's newest tile at each place, shown while the next one loads.
+const latest = new Map<string, { data: Uint16Array; columns: number }>();
 const asked = new Set<string>();
-function keep(key: string, data: Uint16Array) {
+function keep(key: string, data: Uint16Array, place?: string, columns = 0) {
   tiles.delete(key);
   tiles.set(key, data);
   while (tiles.size > KEPT_TILES) tiles.delete(tiles.keys().next().value!);
+  if (place === undefined) return;
+  latest.delete(place);
+  latest.set(place, { data, columns });
+  while (latest.size > KEPT_TILES) latest.delete(latest.keys().next().value!);
+}
+
+function coveredIn(covered: [number, number][], index: number) {
+  const from = index * TILE_MS;
+  const to = from + TILE_MS;
+  return covered
+    .filter(([start, end]) => end > from && start < to)
+    .map(
+      ([start, end]) =>
+        `${Math.round(Math.max(start, from) / 100)}-${Math.round(Math.min(end, to) / 100)}`,
+    )
+    .join(",");
 }
 
 function stored<T>(
@@ -219,6 +237,7 @@ interface Drag {
 export function TtmlSpectrogram({
   uri,
   audioId,
+  covered,
   duration,
   position,
   playing,
@@ -242,6 +261,8 @@ export function TtmlSpectrogram({
 }: {
   uri: string;
   audioId?: number;
+  /** A recording's heard stretches; its tiles reload as these grow. */
+  covered?: [number, number][];
   duration: number;
   position: number;
   playing: boolean;
@@ -497,26 +518,33 @@ export function TtmlSpectrogram({
   );
   const visible: { index: number; data: Uint16Array; columns: number }[] = [];
   const shownTiles = useRef(visible);
+  const heardIn = (index: number) =>
+    covered ? `|${coveredIn(covered, index)}` : "";
   for (let index = firstTile; width && index <= lastTile; index++) {
-    const key = `${source}|${index}|${detail}`;
+    const heard = heardIn(index);
+    const key = `${source}|${index}|${detail}${heard}`;
     let data = tiles.get(key);
     let columns = detail;
     if (!data)
       for (const other of DETAIL) {
-        const fallback = tiles.get(`${source}|${index}|${other}`);
+        const fallback = tiles.get(`${source}|${index}|${other}${heard}`);
         if (fallback) {
           data = fallback;
           columns = other;
           break;
         }
       }
+    if (!data && covered) {
+      const last = latest.get(`${source}|${index}`);
+      if (last) ({ data, columns } = last);
+    }
     if (data) visible.push({ index, data, columns });
   }
   shownTiles.current = visible;
   useEffect(() => {
     if (!width || failed === source) return;
     for (let index = firstTile; index <= lastTile; index++) {
-      const key = `${source}|${index}|${detail}`;
+      const key = `${source}|${index}|${detail}${heardIn(index)}`;
       if (tiles.has(key) || asked.has(key)) continue;
       asked.add(key);
       rpc<ArrayBuffer | number[]>("track_spectrogram", {
@@ -532,14 +560,26 @@ export function TtmlSpectrogram({
             ? Uint16Array.from(result)
             : new Uint16Array(result);
           if (data.length === detail * ROWS) {
-            keep(key, data);
+            keep(key, data, covered ? `${source}|${index}` : undefined, detail);
             setLoaded((count) => count + 1);
           }
         })
         .catch(() => setFailed(source))
         .finally(() => asked.delete(key));
     }
-  }, [uri, audioId, source, firstTile, lastTile, detail, width, failed]);
+    // Rebuilt from `covered` each render; its text is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    uri,
+    audioId,
+    source,
+    firstTile,
+    lastTile,
+    detail,
+    width,
+    failed,
+    covered && JSON.stringify(covered),
+  ]);
 
   const table = useMemo(
     () => paletteTable(palette, customStops),

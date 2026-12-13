@@ -3,16 +3,15 @@
 //! reports arrive late, so the creator plays the samples itself.
 
 use crate::time_stretch::TimeStretch;
+use crate::waveform::{Pcm, Sample, with_pcm};
 use librespot_playback::config::VolumeCtrl;
 use librespot_playback::mixer::mappings::MappedCtrl;
 use rodio::Source;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 const CHANNELS: usize = 2;
 const SAMPLE_RATE: u32 = librespot_playback::SAMPLE_RATE;
-const FULL_SCALE: f32 = 32768.0;
 const CHUNK_FRAMES: usize = 2048;
 // Starting or stopping mid-wave clicks; a short ramp removes it.
 const EDGE_FRAMES: usize = SAMPLE_RATE as usize * 3 / 1000;
@@ -46,7 +45,7 @@ fn store_volume(gain: &AtomicU32, percent: u8) {
 }
 
 pub(crate) struct CreatorStream {
-    pcm: Arc<Vec<i16>>,
+    pcm: Pcm,
     /// Next input frame, and the frame where input ends.
     next: usize,
     start: usize,
@@ -61,18 +60,18 @@ pub(crate) struct CreatorStream {
 }
 
 impl CreatorStream {
-    pub(crate) fn new(pcm: Arc<Vec<i16>>, from_ms: f64, to_ms: Option<f64>, speed: f64) -> Self {
+    pub(crate) fn new(pcm: Pcm, from_ms: f64, to_ms: Option<f64>, speed: f64) -> Self {
         Self::with_gain(pcm, from_ms, to_ms, speed, &GAIN)
     }
 
     fn with_gain(
-        pcm: Arc<Vec<i16>>,
+        pcm: Pcm,
         from_ms: f64,
         to_ms: Option<f64>,
         speed: f64,
         gain: &'static AtomicU32,
     ) -> Self {
-        let count = pcm.len() / CHANNELS;
+        let count = with_pcm!(&pcm, |stereo| stereo.len()) / CHANNELS;
         let frame =
             |ms: f64| ((ms.max(0.0) / 1000.0 * f64::from(SAMPLE_RATE)).round() as usize).min(count);
         let start = frame(from_ms);
@@ -134,12 +133,14 @@ impl CreatorStream {
             }
             let until = (self.next + CHUNK_FRAMES).min(self.end);
             let mut chunk = Vec::with_capacity((until - self.next) * CHANNELS);
-            for frame in self.next..until {
-                let edge = self.edge_gain(frame);
-                for channel in 0..CHANNELS {
-                    chunk.push(f32::from(self.pcm[frame * CHANNELS + channel]) / FULL_SCALE * edge);
+            with_pcm!(&self.pcm, |stereo| {
+                for frame in self.next..until {
+                    let edge = self.edge_gain(frame);
+                    for channel in 0..CHANNELS {
+                        chunk.push(stereo[frame * CHANNELS + channel].level() * edge);
+                    }
                 }
-            }
+            });
             self.next = until;
             self.pending = match self.stretch.as_mut() {
                 Some(stretch) => stretch.process(&chunk),
@@ -183,10 +184,13 @@ impl Source for CreatorStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
-    fn song(seconds: usize) -> Arc<Vec<i16>> {
+    const FULL_SCALE: f32 = 32768.0;
+
+    fn song(seconds: usize) -> Pcm {
         let frames = SAMPLE_RATE as usize * seconds;
-        Arc::new(
+        Pcm::Decoded(Arc::new(
             (0..frames)
                 .flat_map(|frame| {
                     let value =
@@ -195,7 +199,7 @@ mod tests {
                     [value, value]
                 })
                 .collect(),
-        )
+        ))
     }
 
     static FULL: AtomicU32 = AtomicU32::new(0x3f80_0000);
