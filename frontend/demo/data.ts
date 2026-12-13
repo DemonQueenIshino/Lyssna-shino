@@ -1,5 +1,12 @@
 import { DJ_ID, DJ_PLAYLIST } from "../library-order";
-import type { Artist, ArtistAbout, Lyrics, Playlist, Profile, Track } from "../types";
+import type {
+  Artist,
+  ArtistAbout,
+  Lyrics,
+  Playlist,
+  Profile,
+  Track,
+} from "../types";
 
 const files = import.meta.glob("./assets/*.m4a", {
   eager: true,
@@ -35,7 +42,11 @@ const track: Track = {
   name: "GO (feat. Juice WRLD)",
   explicit: true,
   artists: [
-    { id: KID_LAROI, uri: `spotify:artist:${KID_LAROI}`, name: "The Kid LAROI" },
+    {
+      id: KID_LAROI,
+      uri: `spotify:artist:${KID_LAROI}`,
+      name: "The Kid LAROI",
+    },
     { id: JUICE_WRLD, uri: `spotify:artist:${JUICE_WRLD}`, name: "Juice WRLD" },
   ],
   album: {
@@ -64,17 +75,17 @@ const about: Record<string, ArtistAbout> = {
   [KID_LAROI]: {
     about_loaded: true,
     gallery_image:
-      "https://i.scdn.co/image/ab6742d3000053b7fbe89bbeb0151560c874201e",
+      "https://i.scdn.co/image/ab6761670000ecd4f6ef7254df5b60b41523be64",
     image: "https://i.scdn.co/image/ab6761610000e5eb1cea74b0fa7d098d5e80cd87",
-    monthly_listeners: 37_463_865,
+    monthly_listeners: 37_478_338,
     verified: true,
   },
   [JUICE_WRLD]: {
     about_loaded: true,
     gallery_image:
-      "https://i.scdn.co/image/ab6742d3000053b7fdec32cdfd4c944a3b7c3a44",
+      "https://i.scdn.co/image/ab6772690000c46ca743ee78dc221060416dd7fa",
     image: "https://i.scdn.co/image/ab6761610000e5eb23a60030944f7853c21565ef",
-    monthly_listeners: 30_100_000,
+    monthly_listeners: 29_760_560,
     verified: true,
   },
 };
@@ -83,6 +94,8 @@ export const DEMO = {
   track,
   // The clip runs from 2:21.5 to 2:49.4 of the song.
   audio: { file: "go-clip.m4a", from_ms: 141_517, to_ms: 169_378 },
+  motion_cover:
+    "https://mvod.itunes.apple.com/itunes-assets/HLSVideo116/v4/59/37/8a/59378a47-d9fe-a39f-b206-ee03df4a9211/P635442230_Anull_video_gr240_sdr_768x768-.mp4",
   canvas:
     "https://canvaz.scdn.co/upload/licensor/5bSw7fRotCnRCcO9br14W5/video/c91208a4faed4dbc9c58aeb42e484e30.cnvs.mp4",
   context: { uri: SYNCED, route: `playlist:${SYNCED.slice(17)}` },
@@ -106,9 +119,9 @@ export const DEMO = {
         username: "Arashii",
         avatar_url:
           "https://cdn.discordapp.com/avatars/622852916092469278/a_392101793a996172ff826e7dd3556cbb.gif?size=256",
-        share: 1,
-        text_share: 1,
-        timing_share: 1,
+        share: 100,
+        text_share: 100,
+        timing_share: 100,
         original: true,
       },
     ],
@@ -119,8 +132,16 @@ export const DEMO = {
       {
         name: "Artist",
         credits: [
-          { name: "The Kid LAROI", roles: ["Main Artist"], uri: `spotify:artist:${KID_LAROI}` },
-          { name: "Juice WRLD", roles: ["Main Artist"], uri: `spotify:artist:${JUICE_WRLD}` },
+          {
+            name: "The Kid LAROI",
+            roles: ["Main Artist"],
+            uri: `spotify:artist:${KID_LAROI}`,
+          },
+          {
+            name: "Juice WRLD",
+            roles: ["Main Artist"],
+            uri: `spotify:artist:${JUICE_WRLD}`,
+          },
         ],
       },
     ],
@@ -132,7 +153,22 @@ export const DEMO = {
 };
 
 function library() {
-  const order = ["c02", "c03", "c04", "dj", "c06", "c07", "c08", "c09", "c10", "c11", "c12", "c13", "c14", "c15"];
+  const order = [
+    "c02",
+    "c03",
+    "c04",
+    "dj",
+    "c06",
+    "c07",
+    "c08",
+    "c09",
+    "c10",
+    "c11",
+    "c12",
+    "c13",
+    "c14",
+    "c15",
+  ];
   const artists = new Set(["c09", "c14"]);
   const recency: Record<string, number> = {};
   const playlists: Playlist[] = [];
@@ -141,7 +177,12 @@ function library() {
     const at = Date.UTC(2026, 11, 1) - index * 3_600_000;
     if (artists.has(name)) {
       const id = `demoartist${name}`.padEnd(22, "0");
-      libraryArtists.push({ id, uri: `spotify:artist:${id}`, name: "Artist", images: cover(`${name}.jpg`) });
+      libraryArtists.push({
+        id,
+        uri: `spotify:artist:${id}`,
+        name: "Artist",
+        images: cover(`${name}.jpg`),
+      });
       recency[`spotify:artist:${id}`] = at;
       return;
     }
@@ -150,9 +191,14 @@ function library() {
       recency[`spotify:playlist:${DJ_ID}`] = at;
       return;
     }
-    const id = index === 0 ? SYNCED.slice(17) : `demoplaylist${name}`.padEnd(22, "0");
+    const id =
+      index === 0 ? SYNCED.slice(17) : `demoplaylist${name}`.padEnd(22, "0");
     playlists.push({
-      ...playlist(id, index === 0 ? "Songs I've Synced" : "Playlist", `${name}.jpg`),
+      ...playlist(
+        id,
+        index === 0 ? "Songs I've Synced" : "Playlist",
+        `${name}.jpg`,
+      ),
       added_at: at,
     });
     recency[`spotify:playlist:${id}`] = at;

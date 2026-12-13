@@ -4,6 +4,8 @@
 import { emptyState } from "../state";
 import type { Lyrics, Playback, Snapshot, Track } from "../types";
 import goLyrics from "./go-lyrics.json";
+// The lyrics and display settings the video was recorded with.
+import recorded from "./settings.json";
 import { DEMO, demoAsset } from "./data";
 
 type Handler = { event: string; handler: number };
@@ -29,15 +31,24 @@ let playing = false;
 let shuffle = false;
 let repeat = "off";
 let saved = false;
-let position = DEMO.audio.from_ms;
+
+// The song runs on a clock of its own so the lyrics keep going while the
+// browser holds the audio back; the audio follows the clock when it can.
+let anchor = DEMO.audio.from_ms;
+let anchoredAt = performance.now();
 
 const clamp = (ms: number) =>
   Math.min(DEMO.audio.to_ms - 250, Math.max(DEMO.audio.from_ms, ms));
 
 const now = () =>
-  audio.readyState >= 2 && !audio.paused
-    ? DEMO.audio.from_ms + audio.currentTime * 1000
-    : position;
+  playing ? anchor + (performance.now() - anchoredAt) : anchor;
+
+function rebase(ms: number) {
+  anchor = clamp(ms);
+  anchoredAt = performance.now();
+}
+
+const clipTime = () => (now() - DEMO.audio.from_ms) / 1000;
 
 function emit(payload: unknown) {
   handlers.forEach(
@@ -65,65 +76,68 @@ function playback(): Playback {
   };
 }
 
-function report(seeked = false) {
-  const observed_at = Date.now();
-  emit({ type: "playback", playback: playback(), observed_at, changed: false });
+function position(seeked = false) {
   emit({
     type: "native_position",
     seeked,
     uri: track.uri,
     position_ms: Math.round(now()),
     playing,
-    observed_at,
+    observed_at: Date.now(),
   });
 }
 
+function report(seeked = false) {
+  emit({
+    type: "playback",
+    playback: playback(),
+    observed_at: Date.now(),
+    changed: false,
+  });
+  position(seeked);
+}
+
 function seek(ms: number) {
-  position = clamp(ms);
-  audio.currentTime = (position - DEMO.audio.from_ms) / 1000;
+  rebase(ms);
+  audio.currentTime = clipTime();
   report(true);
 }
 
 function setPlaying(on: boolean) {
+  rebase(now());
   playing = on;
   if (on) {
-    audio.currentTime = (position - DEMO.audio.from_ms) / 1000;
-    audio.muted = volume === 0;
-    void audio.play().then(
-      () => {
-        if (silenced && !audio.muted) {
-          silenced = false;
-          report();
-        }
-      },
-      () => {
-        silenced = true;
-        audio.muted = true;
-        void audio.play().catch(() => undefined);
-        report();
-      },
-    );
-  } else {
-    position = now();
-    audio.pause();
-  }
+    audio.currentTime = clipTime();
+    void start(true);
+  } else audio.pause();
   report();
 }
 
-async function unsilence() {
-  if (!silenced || !playing || volume === 0) return;
-  audio.muted = false;
-  try {
-    await audio.play();
-    // Chrome pauses rather than rejects when unmuting without permission.
-    if (audio.paused) throw new Error("blocked");
-  } catch {
-    audio.muted = true;
-    void audio.play().catch(() => undefined);
-    return;
+// Browsers refuse sound until the visitor interacts, and sometimes refuse
+// even muted playback; the song then carries on silently and shows muted.
+async function start(withSound: boolean) {
+  if (withSound && volume > 0) {
+    audio.muted = false;
+    audio.currentTime = clipTime();
+    try {
+      await audio.play();
+      // Chrome pauses rather than rejects when unmuting a playing element.
+      if (!audio.paused) {
+        silenced = false;
+        return report();
+      }
+    } catch {}
   }
-  silenced = false;
+  if (!playing) return;
+  silenced = volume > 0;
+  audio.muted = true;
+  audio.currentTime = clipTime();
+  await audio.play().catch(() => undefined);
   report();
+}
+
+function unsilence() {
+  if (silenced && playing) void start(true);
 }
 
 function setVolume(percent: number) {
@@ -131,20 +145,26 @@ function setVolume(percent: number) {
   silenced = false;
   audio.volume = gain(volume);
   audio.muted = volume === 0;
-  if (playing && audio.paused) void audio.play().catch(() => undefined);
+  if (playing && audio.paused) void start(true);
   report();
 }
 
-// The clip is one stretch of the song, played round like the video was.
-audio.addEventListener("timeupdate", () => {
-  if (now() < DEMO.audio.to_ms - 120) return;
-  seek(DEMO.audio.from_ms);
-  if (playing) void audio.play().catch(() => undefined);
-});
-audio.addEventListener("ended", () => {
-  seek(DEMO.audio.from_ms);
-  if (playing) void audio.play().catch(() => undefined);
-});
+// Like the native player, report the position several times a second: the
+// app reads two equal positions as a stalled player.
+setInterval(() => {
+  if (!playing) return;
+  if (now() >= DEMO.audio.to_ms - 120) {
+    // The clip is one stretch of the song, played round like the video was.
+    seek(DEMO.audio.from_ms);
+    void start(!silenced);
+    return;
+  }
+  if (!audio.paused && audio.readyState >= 2) {
+    const heard = DEMO.audio.from_ms + audio.currentTime * 1000;
+    if (Math.abs(heard - now()) > 250) rebase(heard);
+  }
+  position();
+}, 250);
 
 function player(request: {
   command: string;
@@ -187,6 +207,7 @@ function snapshot(): Snapshot {
     route: DEMO.context.route,
     settings: {
       ...emptyState.settings,
+      ...(recorded as Partial<Snapshot["settings"]>),
       compact_library: true,
       ttml_creator: true,
       // Local Files pinned under Liked Songs, as in the video.
@@ -260,6 +281,8 @@ async function invoke(command: string, args: any = {}) {
       return DEMO.library_items;
     case "liked_songs_count":
       return DEMO.liked_count;
+    case "motion_cover":
+      return { avc: DEMO.motion_cover };
     case "list_duration":
       return [1, track.duration_ms];
   }
@@ -272,7 +295,7 @@ let heldPlaying = false;
 window.addEventListener("message", (event) => {
   if (event.source !== window.parent || event.data?.type !== "lyssna-demo")
     return;
-  if (event.data.gesture) void unsilence();
+  if (event.data.gesture) unsilence();
   if (event.data.visible === false && playing) {
     heldPlaying = true;
     setPlaying(false);
@@ -283,7 +306,7 @@ window.addEventListener("message", (event) => {
 });
 
 for (const type of ["pointerdown", "keydown"])
-  window.addEventListener(type, () => void unsilence(), { capture: true });
+  window.addEventListener(type, unsilence, { capture: true });
 
 const host = window as any;
 host.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
