@@ -1117,9 +1117,16 @@ export function LyricsDisplay({
       );
       // Resting where the browser draws, the glide ends without a last
       // half-pixel snap as the sub-pixel offset is dropped.
-      scroller.target =
-        container.scrollTop +
-        onPixelGrid(scroller.target - container.scrollTop);
+      scroller.target = Math.max(
+        0,
+        Math.min(
+          end,
+          zoomedScrollScale()
+            ? onPixelGrid(scroller.target)
+            : container.scrollTop +
+              onPixelGrid(scroller.target - container.scrollTop),
+        ),
+      );
       if (!following) {
         scroller.velocity = 0;
         restScroll(container);
@@ -2156,16 +2163,47 @@ function creditsInView(container: HTMLElement, above: HTMLElement) {
 // scroll keeps to that grid and the remainder is drawn as a translate,
 // which Chrome only places between pixels while the layer is animating.
 const subpixelHolds = new WeakMap<HTMLElement, Animation>();
-const devicePixel = () => 1 / (window.devicePixelRatio || 1);
-const onPixelGrid = (value: number) =>
-  Math.round(value / devicePixel()) * devicePixel();
+// Firefox does not fold an enclosing iframe's CSS zoom into devicePixelRatio,
+// while WebRender still snaps the scrolled layer to screen pixels.
+function zoomedScrollScale() {
+  const dpr = window.devicePixelRatio || 1;
+  try {
+    const frame = window.frameElement;
+    if (frame) {
+      const zoom = parseFloat(getComputedStyle(frame).zoom);
+      const parentDpr = window.parent?.devicePixelRatio || dpr;
+      if (zoom > 0 && Math.abs(zoom - 1) > 0.001 && Math.abs(dpr - parentDpr) < 0.01)
+        return dpr * zoom;
+    }
+  } catch {}
+  return 0;
+}
+const scrollScale = () => zoomedScrollScale() || window.devicePixelRatio || 1;
+const devicePixel = () => 1 / scrollScale();
+const onPixelGrid = (value: number) => {
+  const scale = scrollScale();
+  return Math.round(value * scale) / scale;
+};
 // Steps from the current offset, which is on the grid the browser uses;
 // that grid need not start at zero.
 function presentScroll(container: HTMLElement, position: number) {
-  const pixel = devicePixel();
-  const from = container.scrollTop;
-  container.scrollTop = from + onPixelGrid(position - from);
-  const rest = container.scrollTop - position;
+  const zoomed = zoomedScrollScale();
+  const scale = zoomed || window.devicePixelRatio || 1;
+  const pixel = 1 / scale;
+  let drawn: number;
+  if (zoomed) {
+    const snapped = Math.round(position * scale) / scale;
+    container.scrollTop = snapped;
+    const clamped = Math.abs(container.scrollTop - snapped) > pixel * 0.55;
+    drawn = clamped
+      ? container.scrollTop
+      : Math.round(container.scrollTop * scale) / scale;
+  } else {
+    const from = container.scrollTop;
+    container.scrollTop = from + Math.round((position - from) * scale) / scale;
+    drawn = container.scrollTop;
+  }
+  const rest = drawn - position;
   const offset = Math.abs(rest) > 0.001 && Math.abs(rest) <= pixel;
   if (offset && !subpixelHolds.has(container) && container.animate)
     subpixelHolds.set(
@@ -2544,7 +2582,8 @@ function SongLyricsPage({
   const canvasUrl = state.canvas_url || motion;
   const isMusicVideo =
     !!youtubeEmbedId(state.canvas_url) ||
-    !!state.canvas_url?.startsWith("http://127.0.0.1:");
+    (!!state.canvas_url?.startsWith("http://127.0.0.1:") &&
+      !state.canvas_url.startsWith(location.origin));
   const canvas = !!(
     track &&
     canvasUrl &&
@@ -2557,7 +2596,7 @@ function SongLyricsPage({
   useShortestFirst(
     details,
     canvas && !narrow,
-    `${track?.uri}:${track?.name}:${state.settings.lyrics_year_position}`,
+    `${track?.uri}:${track?.name}:${state.settings.lyrics_year_position}:${immersive}`,
   );
   useEffect(() => {
     onCanvasActive?.(visibleCanvas);

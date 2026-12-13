@@ -23,7 +23,7 @@
   "ui_font": "",
   "fullscreen_always_show": "none",
   "fullscreen_animate_close": false,
-  "fullscreen_video_background": true,
+  "fullscreen_video_background": false,
   "space_gravity": false,
   "gravity_link_width": 100,
   "gravity_links": true,
