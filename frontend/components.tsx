@@ -966,6 +966,7 @@ export function LyricsDisplay({
   // The first placement, as the page opens or an effect switches, lands on
   // the current line at once rather than sliding up from the top.
   const placed = useRef(false);
+  const ticked = useRef(0);
   const wording = useRef({
     lyrics,
     timing,
@@ -995,7 +996,13 @@ export function LyricsDisplay({
     }
     let frame = 0,
       last = performance.now();
-    scroller.position = container.scrollTop;
+    // Within a device pixel the scroll is only the spring's position
+    // snapped, so keep the spring's own value rather than the snapped one.
+    if (
+      Math.abs(scroller.position - container.scrollTop) >
+      devicePixel() + 0.01
+    )
+      scroller.position = container.scrollTop;
     const tick = (time: number) => {
       frame = 0;
       if (!frameDue(last, time)) {
@@ -1003,9 +1010,13 @@ export function LyricsDisplay({
         return;
       }
       last = time;
-      container.scrollTop = scroller.tick(time);
+      ticked.current = time;
+      presentScroll(container, scroller.tick(time));
       if (scroller.running) frame = requestAnimationFrame(tick);
-      else noteHeldRest(container, true);
+      else {
+        restScroll(container);
+        noteHeldRest(container, true);
+      }
     };
     const retarget = () => {
       const stacked = container
@@ -1081,6 +1092,7 @@ export function LyricsDisplay({
       if (anchored) {
         const shift = held.gap - gap();
         if (shift > 0) {
+          restScroll(container);
           container.scrollTop += shift;
           scroller.position = container.scrollTop;
           scroller.shiftGlide(shift);
@@ -1103,8 +1115,14 @@ export function LyricsDisplay({
         "data-hold-end",
         holding && (anchored || creditsInView(container, above!)),
       );
+      // Resting where the browser draws, the glide ends without a last
+      // half-pixel snap as the sub-pixel offset is dropped.
+      scroller.target =
+        container.scrollTop +
+        onPixelGrid(scroller.target - container.scrollTop);
       if (!following) {
         scroller.velocity = 0;
+        restScroll(container);
         setReturnDirection(
           container.scrollTop > scroller.target ? "up" : "down",
         );
@@ -1116,6 +1134,7 @@ export function LyricsDisplay({
         cancelAnimationFrame(frame);
         frame = 0;
         scroller.place();
+        restScroll(container);
         container.scrollTop = scroller.position;
         return;
       }
@@ -1124,6 +1143,7 @@ export function LyricsDisplay({
       if (jumped.current && !settings.reduce_motion && !native)
         scroller.startGlide(container.scrollTop, performance.now());
       if (settings.reduce_motion || native) {
+        restScroll(container);
         container.scrollTo({
           top: scroller.target,
           behavior: native && !settings.reduce_motion ? "smooth" : "instant",
@@ -1131,7 +1151,10 @@ export function LyricsDisplay({
         scroller.place();
       } else if (!frame) {
         last = performance.now();
-        scroller.start(last);
+        // A new line mid-glide carries on from the last frame drawn;
+        // restarting the clock here lost the time since then.
+        if (!scroller.running || last - ticked.current > 100)
+          scroller.start(last);
         frame = requestAnimationFrame(tick);
       }
     };
@@ -2127,6 +2150,40 @@ function creditsInView(container: HTMLElement, above: HTMLElement) {
     above.offsetTop + above.offsetHeight + height <=
     container.scrollTop + container.clientHeight + 2
   );
+}
+// Scroll offsets, and layers that are not animating, are drawn on whole
+// device pixels, so a slowing glide crawled a pixel every few frames. The
+// scroll keeps to that grid and the remainder is drawn as a translate,
+// which Chrome only places between pixels while the layer is animating.
+const subpixelHolds = new WeakMap<HTMLElement, Animation>();
+const devicePixel = () => 1 / (window.devicePixelRatio || 1);
+const onPixelGrid = (value: number) =>
+  Math.round(value / devicePixel()) * devicePixel();
+// Steps from the current offset, which is on the grid the browser uses;
+// that grid need not start at zero.
+function presentScroll(container: HTMLElement, position: number) {
+  const pixel = devicePixel();
+  const from = container.scrollTop;
+  container.scrollTop = from + onPixelGrid(position - from);
+  const rest = container.scrollTop - position;
+  const offset = Math.abs(rest) > 0.001 && Math.abs(rest) <= pixel;
+  if (offset && !subpixelHolds.has(container) && container.animate)
+    subpixelHolds.set(
+      container,
+      container.animate(
+        [
+          { transform: "translateY(0px)" },
+          { transform: "translateY(0.001px)" },
+        ],
+        { duration: 1e9 },
+      ),
+    );
+  container.style.translate = offset ? `0 ${rest.toFixed(3)}px` : "";
+}
+function restScroll(container: HTMLElement) {
+  container.style.translate = "";
+  subpixelHolds.get(container)?.cancel();
+  subpixelHolds.delete(container);
 }
 /** Up next pops in this long before the song ends. */
 const UP_NEXT_LEAD_MS = 30_000;
