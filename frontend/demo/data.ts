@@ -162,6 +162,7 @@ const SONGS: DemoSong[] = [
       is_local: false,
     },
     audio: { file: "never-clip.m4a", from_ms: 170_433, to_ms: 191_933 },
+    canvas: demoAsset("never-canvas.mp4"),
     about: {
       [NEURO]: {
         about_loaded: true,
