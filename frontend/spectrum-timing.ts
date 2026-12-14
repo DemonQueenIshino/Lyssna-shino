@@ -18,7 +18,7 @@ const SAMPLES_PER_BAND = 3;
 // Tiles run from 20 kHz at the top row; the bands read 200 Hz to 5 kHz,
 // where voices are.
 const TOP_HZ = 20_000;
-const LOG_MIN_HZ = 50;
+export const LOG_MIN_HZ = 50;
 const vocalHz = Array.from(
   { length: BANDS * SAMPLES_PER_BAND },
   (_, index) => 200 * 25 ** ((index + 0.5) / (BANDS * SAMPLES_PER_BAND)),

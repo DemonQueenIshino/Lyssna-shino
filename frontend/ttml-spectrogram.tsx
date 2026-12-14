@@ -36,7 +36,11 @@ import {
 import { BeatControls } from "./ttml-beat-controls";
 import { gridStep, snapTime, type Beat } from "./beat-tempo";
 import { useBeatMetronome } from "./beat-metronome";
-import { assistSpectrumTiming, type PitchScale } from "./spectrum-timing";
+import {
+  assistSpectrumTiming,
+  LOG_MIN_HZ,
+  type PitchScale,
+} from "./spectrum-timing";
 import type { TimingAssistance } from "./timing-assistance";
 
 const TILE_MS = 5000;
@@ -44,7 +48,6 @@ const FOLLOW_AFTER_MS = 5000;
 const DETAIL = [512, 1024, 2048, 4096, 8192];
 const ROWS = 256;
 const TOP_HZ = 20000;
-export const LOG_MIN_HZ = 50;
 // The backend sends levels as 16-bit fractions of this.
 const LEVEL_SPAN = 4;
 const LOG_DB_RANGE = 96;
@@ -984,7 +987,13 @@ export function TtmlSpectrogram({
     let next = startHeight;
     const move = (moved: PointerEvent) => {
       next = Math.round(
-        Math.max(120, Math.min(560, startHeight + startY - moved.clientY)),
+        Math.max(
+          120,
+          Math.min(
+            Math.max(560, window.innerHeight * 0.8),
+            startHeight + startY - moved.clientY,
+          ),
+        ),
       );
       setHeight(next);
     };
