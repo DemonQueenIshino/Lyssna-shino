@@ -1218,7 +1218,7 @@ async function startClient(
           if (command === "track_spectrogram")
             return Array.from(
               { length: args.columns * args.rows },
-              (_, index) => (index * 11) % 256,
+              (_, index) => ((index * 11) % 256) / 65535,
             );
           if (command === "track_onsets")
             return {

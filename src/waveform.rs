@@ -110,7 +110,7 @@ pub(crate) fn track_pcm(session: &Session, uri: &str) -> Result<Arc<Vec<i16>>> {
 
 /// `log10(1 + magnitude)` levels from 1 bin above 0 Hz at the bottom row to
 /// 20 kHz at the top, row by row from the top, for `columns` slices of
-/// `from_ms..to_ms`, as little-endian 16-bit fractions of `LEVEL_SPAN` (linear)
+/// `from_ms..to_ms`, as little-endian f32 fractions of `LEVEL_SPAN` (linear)
 /// or decibels over `LOG_DB_RANGE` (`VolumeScale::Log`).
 pub(crate) fn track_spectrogram(
     session: &Session,
@@ -439,9 +439,13 @@ mod tests {
         assert_eq!(loudest, 20);
     }
 
-    fn levels(tile: &[u8]) -> Vec<u16> {
-        tile.chunks(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+    // As 16-bit steps, so the assertions read the same as before f32 tiles.
+    fn levels(tile: &[u8]) -> Vec<u32> {
+        tile.chunks(4)
+            .map(|bytes| {
+                let level = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                (f64::from(level) * 65535.0).round() as u32
+            })
             .collect()
     }
 
@@ -453,7 +457,7 @@ mod tests {
             .collect();
         let tile = levels(&spectrogram_tile(&samples, 10, 16));
         assert_eq!(tile.len(), 160);
-        let column: Vec<u16> = (0..16).map(|row| tile[row * 10 + 5]).collect();
+        let column: Vec<u32> = (0..16).map(|row| tile[row * 10 + 5]).collect();
         let loudest = (0..16).max_by_key(|&row| column[row]).unwrap();
         // 5 kHz is a quarter of the way up a 20 kHz axis.
         assert!((11..=12).contains(&loudest), "{column:?}");
@@ -477,7 +481,7 @@ mod tests {
                     volume: VolumeScale::Linear,
                 },
             ));
-            let column: Vec<u16> = (0..16).map(|row| tile[row * 10 + 5]).collect();
+            let column: Vec<u32> = (0..16).map(|row| tile[row * 10 + 5]).collect();
             let loudest = (0..16).max_by_key(|&row| column[row]).unwrap();
             (loudest, column)
         };
@@ -517,8 +521,8 @@ mod tests {
         let enc_20 = peak_at(0.1);
         let enc_40 = peak_at(0.01);
         assert!(enc_0 > 64_000, "0 dBFS peak {enc_0}");
-        let step_1 = i32::from(enc_0) - i32::from(enc_20);
-        let step_2 = i32::from(enc_20) - i32::from(enc_40);
+        let step_1 = enc_0 as i64 - enc_20 as i64;
+        let step_2 = enc_20 as i64 - enc_40 as i64;
         assert!((step_1 - 13_653).abs() < 150, "step_1 {step_1}");
         assert!((step_1 - step_2).abs() < 50, "steps {step_1} vs {step_2}");
         let silent = vec![0.0f32; WINDOW * 2];
@@ -539,7 +543,7 @@ mod tests {
         let stereo = [1000i16; 200];
         let mono = mono_of(&stereo[frames(&stereo, 5000.0, 6000.0)]);
         let tile = spectrogram_tile(&mono, 4, 8);
-        assert_eq!(tile.len(), 64);
+        assert_eq!(tile.len(), 128);
         assert!(tile.iter().all(|&level| level == 0));
     }
 

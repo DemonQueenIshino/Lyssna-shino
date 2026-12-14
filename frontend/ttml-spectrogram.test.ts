@@ -11,20 +11,20 @@ import {
 } from "./ttml-spectrogram";
 
 test("gain scales a level onto the palette and stops at the top", () => {
-  const quarter = Math.round(65535 / 4);
+  const quarter = 1 / 4;
   expect(colourIndex(0, 3)).toBe(0);
   expect(colourIndex(quarter, 1)).toBe(255);
   expect(colourIndex(quarter / 4, 1)).toBe(64);
   expect(colourIndex(quarter / 4, 2)).toBe(128);
-  expect(colourIndex(65535, 8)).toBe(255);
+  expect(colourIndex(1, 8)).toBe(255);
 });
 
 test("logarithmic volume maps decibel steps evenly and keeps silence at zero", () => {
   expect(colourIndex(0, 8, "log")).toBe(0);
-  expect(colourIndex(65535, 3, "log")).toBe(255);
-  const encMinus24 = Math.round(((96 - 24) / 96) * 65535);
-  const encMinus36 = Math.round(((96 - 36) / 96) * 65535);
-  const encMinus48 = Math.round(((96 - 48) / 96) * 65535);
+  expect(colourIndex(1, 3, "log")).toBe(255);
+  const encMinus24 = (96 - 24) / 96;
+  const encMinus36 = (96 - 36) / 96;
+  const encMinus48 = (96 - 48) / 96;
   const step1 =
     colourIndex(encMinus24, 3, "log") - colourIndex(encMinus36, 3, "log");
   const step2 =

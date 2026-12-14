@@ -81,11 +81,11 @@ describe("spectrogram assistant", () => {
   const columns = 625;
   const rows = 256;
   const tile = () => {
-    const data = new Uint16Array(columns * rows);
+    const data = new Float32Array(columns * rows);
     // Voice comes in at 1 s and stops at 2 s.
     for (let row = 0; row < rows; row++)
       for (let column = 125; column < 250; column++)
-        data[row * columns + column] = 40_000;
+        data[row * columns + column] = 40_000 / 65535;
     return { index: 0, data, columns, rows };
   };
   const exact = { mode: "spectrum" as const, softness: 0, accuracy: 60 };
@@ -117,11 +117,11 @@ describe("spectrogram assistant", () => {
 
   it("samples log-mapped vocal rows when pitchScale is log", () => {
     const logTile = () => {
-      const data = new Uint16Array(columns * rows);
+      const data = new Float32Array(columns * rows);
       // 200 Hz–5 kHz sits around rows 59..196 in log pitch (above linear's 192..253).
       for (let row = 60; row <= 190; row++)
         for (let column = 125; column < 250; column++)
-          data[row * columns + column] = 40_000;
+          data[row * columns + column] = 40_000 / 65535;
       return { index: 0, data, columns, rows };
     };
     const start = assistSpectrumTiming(

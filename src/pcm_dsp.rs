@@ -11,7 +11,8 @@ pub(crate) const HOP: usize = 64;
 pub(crate) const TOP_HZ: f64 = 20_000.0;
 pub(crate) const LOG_MIN_HZ: f64 = 50.0;
 pub(crate) const LOG_DB_RANGE: f64 = 96.0;
-/// Levels are sent as 16-bit fractions of this so gain can be applied later.
+/// Linear levels are sent as fractions of this, unclipped, so gain can be
+/// applied later.
 pub(crate) const LEVEL_SPAN: f64 = 4.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
@@ -161,7 +162,7 @@ pub(crate) fn spectrogram_tile_scaled(
 ) -> Vec<u8> {
     let SpectrogramScales { pitch, volume } = scales;
     let rate = f64::from(SAMPLE_RATE);
-    let mut tile = vec![0u8; columns * rows * 2];
+    let mut tile = vec![0u8; columns * rows * 4];
     let win_size = if pitch == PitchScale::Log && slice.len() >= LOG_WINDOW {
         LOG_WINDOW
     } else {
@@ -226,9 +227,7 @@ pub(crate) fn spectrogram_tile_scaled(
         let levels: Vec<f64> = fft.power(&window)[..bins]
             .iter()
             .map(|power| match volume {
-                VolumeScale::Linear => {
-                    ((power.sqrt() * linear_scale + 1.0).log10() / LEVEL_SPAN).clamp(0.0, 1.0)
-                }
+                VolumeScale::Linear => (power.sqrt() * linear_scale + 1.0).log10() / LEVEL_SPAN,
                 VolumeScale::Log => {
                     let amp = power.sqrt() * db_norm;
                     if amp <= 1e-5 {
@@ -255,9 +254,8 @@ pub(crate) fn spectrogram_tile_scaled(
                     }
                     peak
                 };
-                let encoded = (level.clamp(0.0, 1.0) * 65535.0).round() as u16;
-                let at = ((rows - 1 - row) * columns + column) * 2;
-                tile[at..at + 2].copy_from_slice(&encoded.to_le_bytes());
+                let at = ((rows - 1 - row) * columns + column) * 4;
+                tile[at..at + 4].copy_from_slice(&(level.max(0.0) as f32).to_le_bytes());
             }
         } else {
             for row in 0..rows {
@@ -268,9 +266,8 @@ pub(crate) fn spectrogram_tile_scaled(
                 } else {
                     levels[from..to].iter().copied().fold(0f64, f64::max)
                 };
-                let encoded = (level.clamp(0.0, 1.0) * 65535.0).round() as u16;
-                let at = ((rows - 1 - row) * columns + column) * 2;
-                tile[at..at + 2].copy_from_slice(&encoded.to_le_bytes());
+                let at = ((rows - 1 - row) * columns + column) * 4;
+                tile[at..at + 4].copy_from_slice(&(level.max(0.0) as f32).to_le_bytes());
             }
         }
     }

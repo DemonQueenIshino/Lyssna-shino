@@ -2,7 +2,7 @@ import type { TimingAssistance } from "./timing-assistance";
 
 export type TimingSpectrumTile = {
   index: number;
-  data: Uint16Array;
+  data: Float32Array;
   columns: number;
   rows: number;
 };
@@ -65,7 +65,7 @@ export function assistSpectrumTiming(
         Math.max(0, Math.floor(rowPositions[sample] * tile.rows)),
       );
       bands[index * BANDS + Math.floor(sample / SAMPLES_PER_BAND)] +=
-        tile.data[row * tile.columns + column] / (65535 * SAMPLES_PER_BAND);
+        Math.min(1, tile.data[row * tile.columns + column]) / SAMPLES_PER_BAND;
     }
   }
 

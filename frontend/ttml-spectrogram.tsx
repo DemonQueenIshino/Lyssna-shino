@@ -48,7 +48,7 @@ const FOLLOW_AFTER_MS = 5000;
 const DETAIL = [512, 1024, 2048, 4096, 8192];
 const ROWS = 256;
 const TOP_HZ = 20000;
-// The backend sends levels as 16-bit fractions of this.
+// The backend sends linear levels as f32 fractions of this.
 const LEVEL_SPAN = 4;
 const LOG_DB_RANGE = 96;
 const LOG_FLOOR_DB = -80;
@@ -99,23 +99,20 @@ export function pitchTicks(scale: PitchScale, plotHeight: number): number[] {
 }
 
 export const colourIndex = (
-  encoded: number,
+  level: number,
   gain: number,
   volumeScale: VolumeScale = "linear",
 ) => {
   if (volumeScale === "log") {
-    if (encoded <= 0) return 0;
-    const db = (encoded / 65535 - 1) * LOG_DB_RANGE + (gain - 3) * 6;
+    if (level <= 0) return 0;
+    const db = (level - 1) * LOG_DB_RANGE + (gain - 3) * 6;
     const normalized = Math.max(
       0,
       Math.min(1, (db - LOG_FLOOR_DB) / LOG_SPAN_DB),
     );
     return Math.floor(normalized * 255 + 0.5);
   }
-  return Math.min(
-    255,
-    Math.floor((encoded / 65535) * LEVEL_SPAN * gain * 255 + 0.5),
-  );
+  return Math.min(255, Math.floor(level * LEVEL_SPAN * gain * 255 + 0.5));
 };
 
 export function noteName(hz: number) {
@@ -192,11 +189,11 @@ export function rulerStep(zoom: number) {
   );
 }
 
-const tiles = new Map<string, Uint16Array>();
+const tiles = new Map<string, Float32Array>();
 // A recording's newest tile at each place, shown while the next one loads.
-const latest = new Map<string, { data: Uint16Array; columns: number }>();
+const latest = new Map<string, { data: Float32Array; columns: number }>();
 const asked = new Set<string>();
-function keep(key: string, data: Uint16Array, place?: string, columns = 0) {
+function keep(key: string, data: Float32Array, place?: string, columns = 0) {
   tiles.delete(key);
   tiles.set(key, data);
   while (tiles.size > KEPT_TILES) tiles.delete(tiles.keys().next().value!);
@@ -261,7 +258,7 @@ function Tile({
   gain,
   volumeScale,
 }: {
-  data: Uint16Array;
+  data: Float32Array;
   columns: number;
   left: number;
   width: number;
@@ -590,7 +587,7 @@ export function TtmlSpectrogram({
     tileCount - 1,
     Math.ceil((scroll + width) / tilePx) + 1,
   );
-  const visible: { index: number; data: Uint16Array; columns: number }[] = [];
+  const visible: { index: number; data: Float32Array; columns: number }[] = [];
   const shownTiles = useRef(visible);
   const heardIn = (index: number) =>
     covered ? `|${coveredIn(covered, index)}` : "";
@@ -639,8 +636,8 @@ export function TtmlSpectrogram({
       })
         .then((result) => {
           const data = Array.isArray(result)
-            ? Uint16Array.from(result)
-            : new Uint16Array(result);
+            ? Float32Array.from(result)
+            : new Float32Array(result);
           if (data.length === detail * ROWS) {
             keep(
               key,
