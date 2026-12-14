@@ -42,7 +42,7 @@ export function PulledSyncsNotice() {
     }
     setAccount(undefined);
   };
-  const profile = `https://lyssna.org/u/${encodeURIComponent(account)}`;
+  const profile = `https://lyssna.org/${encodeURIComponent(account)}`;
   const open = (url: string) => void rpc("open_link", { url }).catch(() => {});
   return (
     <div className="modal-backdrop pulled-syncs-backdrop" onClick={dismiss}>

@@ -147,7 +147,7 @@ export function LyssnaAccount({
             <button
               className="pill outline"
               onClick={() =>
-                void onCall("open_link", { url: "https://lyssna.org/u/me" })
+                void onCall("open_link", { url: "https://lyssna.org/me" })
               }
             >
               Profile

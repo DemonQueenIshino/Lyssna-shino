@@ -10754,6 +10754,66 @@ const SONG_SHEET_SCRIPT: &str = r##"(() => {
   if (document.body) add();
   else document.addEventListener("DOMContentLoaded", add);
 })();"##;
+/// lyssna.org pages that share the top level with profiles, which live at
+/// lyssna.org/<username>.
+const SITE_PAGES: [&str; 28] = [
+    "aboutus",
+    "account",
+    "add",
+    "admin",
+    "album",
+    "authorize",
+    "connect",
+    "developers",
+    "device",
+    "guides",
+    "import",
+    "login",
+    "lyssens",
+    "metrics",
+    "notifications",
+    "privacy",
+    "profile",
+    "register",
+    "reset",
+    "search",
+    "song",
+    "songs",
+    "stats",
+    "status",
+    "submission",
+    "terms",
+    "verify",
+    "wanted",
+];
+/// A lyssna.org profile: /<username>, /me, an account id, or the old /u/<name>.
+fn is_profile_path(path: &str) -> bool {
+    if path.starts_with("/u/") {
+        return true;
+    }
+    let Some(name) = path
+        .strip_prefix('/')
+        .map(|rest| rest.trim_end_matches('/'))
+    else {
+        return false;
+    };
+    if name.contains('/') || SITE_PAGES.contains(&name.to_ascii_lowercase().as_str()) {
+        return false;
+    }
+    name == "me"
+        || (name.len() == 36
+            && name.char_indices().all(|(at, c)| {
+                if matches!(at, 8 | 13 | 18 | 23) {
+                    c == '-'
+                } else {
+                    c.is_ascii_hexdigit()
+                }
+            }))
+        || ((3..=24).contains(&name.len())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')))
+}
 fn closes_sheet(url: &url::Url) -> bool {
     url.query_pairs().any(|(key, _)| key == CLOSE_SHEET)
 }
@@ -10826,7 +10886,7 @@ async fn open_song_page(
                 }
                 if url.scheme() == "https"
                     && url.host_str() == Some("lyssna.org")
-                    && (url.path().starts_with("/song/") || url.path().starts_with("/u/"))
+                    && (url.path().starts_with("/song/") || is_profile_path(url.path()))
                 {
                     return true;
                 }
@@ -12938,20 +12998,43 @@ mod tests {
             "https://lyssna.org/song/0b9f6c1e-8a51-4e8f-9a52-3a1f0d6e2c44"
         );
         let profile =
-            url::Url::parse("https://lyssna.org/u/Arashii?tab=created&lyssna-browser=1").unwrap();
+            url::Url::parse("https://lyssna.org/Arashii?tab=created&lyssna-browser=1").unwrap();
         assert_eq!(
             browser_page(&profile).unwrap().as_str(),
-            "https://lyssna.org/u/Arashii?tab=created"
+            "https://lyssna.org/Arashii?tab=created"
         );
         assert!(
             browser_page(&url::Url::parse("https://lyssna.org/song/x?embed").unwrap()).is_none()
         );
         assert!(closes_sheet(
-            &url::Url::parse("https://lyssna.org/u/Arashii?embed&lyssna-close=1").unwrap()
+            &url::Url::parse("https://lyssna.org/Arashii?embed&lyssna-close=1").unwrap()
         ));
         assert!(!closes_sheet(
-            &url::Url::parse("https://lyssna.org/u/Arashii?embed").unwrap()
+            &url::Url::parse("https://lyssna.org/Arashii?embed").unwrap()
         ));
+    }
+    #[test]
+    fn profiles_sit_beside_the_sites_pages() {
+        for path in [
+            "/Arashii",
+            "/i.Pixel-Galaxy/",
+            "/me",
+            "/u/Arashii",
+            "/01a1f1aa-7f99-7e2b-a0f4-4dafbf6a43ca",
+        ] {
+            assert!(is_profile_path(path), "{path}");
+        }
+        for path in [
+            "/songs",
+            "/Stats",
+            "/account",
+            "/",
+            "/ab",
+            "/song/x",
+            "/Arashii/x",
+        ] {
+            assert!(!is_profile_path(path), "{path}");
+        }
     }
     #[test]
     fn creator_profiles_use_usernames_and_encode_path_characters() {

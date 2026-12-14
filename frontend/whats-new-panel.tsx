@@ -344,7 +344,7 @@ function ReviewerNote({
             className="whats-new-reviewer-profile"
             onClick={() =>
               openSite(
-                `https://lyssna.org/u/${encodeURIComponent(reviewer.username)}`,
+                `https://lyssna.org/${encodeURIComponent(reviewer.username)}`,
               )
             }
           >
@@ -744,7 +744,7 @@ function SyncFeedback({
                           className="whats-new-artist"
                           onClick={() =>
                             openSite(
-                              `https://lyssna.org/u/${encodeURIComponent(comment.author_name!)}`,
+                              `https://lyssna.org/${encodeURIComponent(comment.author_name!)}`,
                             )
                           }
                         >

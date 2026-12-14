@@ -1397,7 +1397,7 @@ const openLyssnaCredit = (username: string, song?: string) =>
     song
       ? rpc("open_song_page", { songId: song })
       : rpc("open_link", {
-          url: `https://lyssna.org/u/${encodeURIComponent(username)}`,
+          url: `https://lyssna.org/${encodeURIComponent(username)}`,
         })
   ).catch(() => {});
 
