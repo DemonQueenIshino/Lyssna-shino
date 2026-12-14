@@ -76,7 +76,8 @@ pub(crate) fn pcm_peaks<S: Sample>(stereo: &[S], buckets: usize) -> Vec<u8> {
     let mut peaks = vec![0.0f64; buckets];
     let count = stereo.len() / CHANNELS;
     for (frame, samples) in stereo.as_chunks::<CHANNELS>().0.iter().enumerate() {
-        let slot = frame * buckets / count;
+        // In u64: on wasm32 a usize product overflows past ~40 s of audio.
+        let slot = (frame as u64 * buckets as u64 / count as u64) as usize;
         for &sample in samples {
             peaks[slot] = peaks[slot].max(f64::from(sample.level().abs() * FULL_SCALE));
         }
