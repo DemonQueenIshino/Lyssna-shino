@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { joinsLetters, lineDirection, textDirection } from "./text-direction";
+import {
+  joinsLetters,
+  lineDirection,
+  rightToLeftSong,
+  textDirection,
+} from "./text-direction";
 import type { Line } from "./types";
 
 describe("textDirection", () => {
@@ -31,5 +36,28 @@ describe("textDirection", () => {
     expect(joinsLetters("ܫܠܡܐ")).toBe(true);
     expect(joinsLetters("אני")).toBe(false);
     expect(joinsLetters("hello")).toBe(false);
+  });
+});
+
+describe("rightToLeftSong", () => {
+  const line = (text: string, background = false) =>
+    ({ text, words: [], background }) as unknown as Line;
+  it("puts Persian and Arabic songs on the right", () => {
+    expect(
+      rightToLeftSong([
+        line("دلم برای تو تنگ شده"),
+        line("Baby"),
+        line("قلبي معك"),
+      ]),
+    ).toBe(true);
+  });
+  it("leaves mostly left-to-right songs alone", () => {
+    expect(rightToLeftSong([line("Hello"), line("Again"), line("سلام")])).toBe(
+      false,
+    );
+    expect(
+      rightToLeftSong([line("Hello"), line("سلام", true), line("سلام", true)]),
+    ).toBe(false);
+    expect(rightToLeftSong([])).toBe(false);
   });
 });

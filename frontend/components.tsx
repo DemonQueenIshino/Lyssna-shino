@@ -102,7 +102,11 @@ import { LyricWord } from "./lyric-word";
 import { LyricCountdown } from "./lyric-countdown";
 import { DISCORD_INVITE, useDiscordUsername } from "./discord";
 import { lyricOffset } from "./lyric-offset";
-import { lineDirection, textDirection } from "./text-direction";
+import {
+  lineDirection,
+  rightToLeftSong,
+  textDirection,
+} from "./text-direction";
 
 /** Artwork is HTTPS, a local JPEG preview of a cover being saved, or a
  * Local Files cover. */
@@ -1223,10 +1227,12 @@ export function LyricsDisplay({
     () => (showSections ? resolveSongVoices(lyrics.lines) : undefined),
     [lyrics, showSections],
   );
+  const rightToLeft = useMemo(() => rightToLeftSong(lyrics.lines), [lyrics]);
+  const flipDuet = !!settings.lyrics_flip_duet || rightToLeft;
   if (lyrics.instrumental) return null;
   return (
     <div
-      className={`lyrics-display ${compact ? "compact" : ""} ${footerMode !== "off" ? "has-pinned-footer" : ""} ${!lyrics.synced ? "static-lyrics" : ""} ${settings.reduce_motion ? "reduce-motion" : ""} ${settings.lyrics_simple ? "simple-lyrics" : ""} ${settings.lyrics_right_align ? "lyrics-right" : ""} ${settings.lyrics_flip_duet ? "lyrics-flip-duet" : ""} ${settings.lyrics_wide_duet === false ? "" : "lyrics-wide-duet"} ${settings.lyrics_line_hover ? "lyrics-line-hover" : ""} ${lyrics.lines.some((line) => line.opposite) ? "has-duet" : ""} ${settings.lyrics_minimal && !compact ? "minimal" : ""} ${highlighter ? "highlighter" : ""} ${settings.lyrics_keep_overlaps !== false ? "keep-overlaps" : ""} ${lyrics.synced && song.allSung(lyricTime) ? "all-sung" : ""} ${settings.lyrics_credits_follow && song.endsOnRight(!!(settings.lyrics_flip_duet || settings.lyrics_right_align)) ? "credits-right" : ""}`}
+      className={`lyrics-display ${compact ? "compact" : ""} ${footerMode !== "off" ? "has-pinned-footer" : ""} ${!lyrics.synced ? "static-lyrics" : ""} ${settings.reduce_motion ? "reduce-motion" : ""} ${settings.lyrics_simple ? "simple-lyrics" : ""} ${settings.lyrics_right_align ? "lyrics-right" : ""} ${flipDuet ? "lyrics-flip-duet" : ""} ${settings.lyrics_wide_duet === false ? "" : "lyrics-wide-duet"} ${settings.lyrics_line_hover ? "lyrics-line-hover" : ""} ${lyrics.lines.some((line) => line.opposite) ? "has-duet" : ""} ${settings.lyrics_minimal && !compact ? "minimal" : ""} ${highlighter ? "highlighter" : ""} ${settings.lyrics_keep_overlaps !== false ? "keep-overlaps" : ""} ${lyrics.synced && song.allSung(lyricTime) ? "all-sung" : ""} ${settings.lyrics_credits_follow && song.endsOnRight(flipDuet || !!settings.lyrics_right_align) ? "credits-right" : ""}`}
       data-following={following}
       style={
         {
