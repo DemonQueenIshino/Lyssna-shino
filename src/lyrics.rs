@@ -162,6 +162,9 @@ pub struct Line {
     /// order. The TTML Creator keeps the file's order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ttml_index: Option<usize>,
+    /// `rtl` or `ltr` when the TTML sets `tts:direction`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -336,6 +339,13 @@ fn attribute<'a>(node: roxmltree::Node<'a, 'a>, name: &str) -> Option<&'a str> {
     node.attributes()
         .find(|attribute| attribute.name() == name)
         .map(|attribute| attribute.value())
+}
+
+fn declared_direction(node: roxmltree::Node) -> Option<String> {
+    node.ancestors().find_map(|node| {
+        let value = attribute(node, "direction")?.trim().to_ascii_lowercase();
+        matches!(value.as_str(), "rtl" | "ltr").then_some(value)
+    })
 }
 
 fn lyssna_attribute<'a>(node: roxmltree::Node<'a, 'a>, name: &str) -> Option<&'a str> {
@@ -907,6 +917,7 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
             sung_by: sung_by.clone(),
             section,
             section_singer: section_singer.flatten(),
+            direction: declared_direction(paragraph),
             ..Line::default()
         };
         let blank_background = Line {
@@ -947,6 +958,7 @@ pub fn parse_ttml(source: &str, duration_ms: u64) -> Result<Lyrics> {
                                 } else {
                                     blank_background.sung_by.clone()
                                 },
+                                direction: declared_direction(owner),
                                 ..blank_background.clone()
                             },
                         ));
@@ -1734,6 +1746,24 @@ mod tests {
         assert_eq!(lyrics.lines[2].start_ms, 17_925);
         let file_order: Vec<_> = lyrics.lines.iter().map(|line| line.ttml_index).collect();
         assert_eq!(file_order, [Some(0), Some(2), Some(1)]);
+    }
+
+    #[test]
+    fn ttml_lines_keep_a_declared_direction() {
+        let lyrics = super::parse_ttml(
+            r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:tts="http://www.w3.org/ns/ttml#styling"><body><div>
+<p begin="00:01.000" end="00:02.000" tts:direction="rtl"><span begin="00:01.000" end="00:02.000">I said سلام</span><span ttm:role="x-bg" begin="00:01.000" end="00:02.000" tts:direction="ltr"><span begin="00:01.000" end="00:02.000">(hey)</span></span></p>
+<p begin="00:03.000" end="00:04.000"><span begin="00:03.000" end="00:04.000">دلم</span></p>
+</div></body></tt>"#,
+            200_000,
+        )
+        .unwrap();
+        let directions: Vec<_> = lyrics
+            .lines
+            .iter()
+            .map(|line| line.direction.as_deref())
+            .collect();
+        assert_eq!(directions, [Some("rtl"), Some("ltr"), None]);
     }
 
     #[test]

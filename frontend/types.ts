@@ -341,6 +341,8 @@ export interface Line {
   section_singer?: string;
   /** Where the line sits in its TTML file, which can differ from time order. */
   ttml_index?: number;
+  /** From the TTML's tts:direction, when it declares one. */
+  direction?: "rtl" | "ltr";
 }
 export interface Lyrics {
   songwriters?: string[];

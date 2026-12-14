@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { textDirection } from "./text-direction";
+import { joinsLetters, lineDirection, textDirection } from "./text-direction";
+import type { Line } from "./types";
 
 describe("textDirection", () => {
   it("reads right-to-left scripts right to left", () => {
@@ -17,5 +18,18 @@ describe("textDirection", () => {
     expect(textDirection("I said سلام to everyone here")).toBe("ltr");
     expect(textDirection("")).toBe("ltr");
     expect(textDirection("123 !")).toBe("ltr");
+  });
+  it("follows a TTML's declared direction over the script", () => {
+    const line = (text: string, direction?: Line["direction"]) =>
+      ({ text, words: [], direction }) as unknown as Line;
+    expect(lineDirection(line("I said سلام to everyone", "rtl"))).toBe("rtl");
+    expect(lineDirection(line("دلم برای تو تنگ شده", "ltr"))).toBe("ltr");
+    expect(lineDirection(line("دلم برای تو تنگ شده"))).toBe("rtl");
+  });
+  it("keeps cursive scripts joined", () => {
+    expect(joinsLetters("دلتنگم")).toBe(true);
+    expect(joinsLetters("ܫܠܡܐ")).toBe(true);
+    expect(joinsLetters("אני")).toBe(false);
+    expect(joinsLetters("hello")).toBe(false);
   });
 });

@@ -102,7 +102,7 @@ import { LyricWord } from "./lyric-word";
 import { LyricCountdown } from "./lyric-countdown";
 import { DISCORD_INVITE, useDiscordUsername } from "./discord";
 import { lyricOffset } from "./lyric-offset";
-import { textDirection } from "./text-direction";
+import { lineDirection, textDirection } from "./text-direction";
 
 /** Artwork is HTTPS, a local JPEG preview of a cover being saved, or a
  * Local Files cover. */
@@ -1831,7 +1831,7 @@ const LyricRow = memo(function LyricRow({
           ...(voiceRgb && { "--voice-rgb": voiceRgb }),
         } as CSSProperties
       }
-      dir={textDirection(lineText(line))}
+      dir={lineDirection(line)}
       data-review-line={index}
       onClick={action.click}
       disabled={!synced}
@@ -1852,7 +1852,7 @@ const LyricRow = memo(function LyricRow({
         // Sung like the line above it, with calmer motion.
         <span
           className="lyric-romanization sung"
-          dir={textDirection(lineText(line.reading))}
+          dir={lineDirection(line.reading)}
         >
           <LyricWords line={line.reading} />
         </span>
@@ -1868,9 +1868,6 @@ const LyricRow = memo(function LyricRow({
     </button>
   );
 });
-
-const lineText = (line: Line) =>
-  line.words.length ? line.words.map((word) => word.text).join("") : line.text;
 
 const LyricWords = memo(function LyricWords({
   line,
