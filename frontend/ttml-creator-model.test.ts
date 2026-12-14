@@ -191,6 +191,15 @@ describe("TTML Creator model", () => {
     expect(plain).not.toContain("songPart");
   });
 
+  it("marks right-to-left lines with the TTML direction", () => {
+    const ttml = toTtml(timeAll("دلم برای تو\nHello there"), meta);
+    const paragraphs = ttml.match(/<p [^>]*>/g) ?? [];
+    expect(paragraphs[0]).toContain('tts:direction="rtl"');
+    expect(paragraphs[1]).not.toContain("tts:direction");
+    expect(ttml).toContain('xmlns:tts="http://www.w3.org/ns/ttml#styling"');
+    expect(toTtml(timeAll("Hello there"), meta)).not.toContain("xmlns:tts");
+  });
+
   it("keeps who sings a section and writes it so other players ignore it", () => {
     const lines = parseText(
       "[Verse 1: Nicki Minaj]\none\ntwo\n[Chorus - Drake & Nicki]\nthree",
