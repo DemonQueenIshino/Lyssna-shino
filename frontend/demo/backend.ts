@@ -34,9 +34,26 @@ audio.addEventListener("loadedmetadata", () => {
   const target = clipTime();
   if (Math.abs(audio.currentTime - target) > 0.25) audio.currentTime = target;
 });
+const VOLUME_KEY = "lyssna.demo.volume";
+function loadVolume() {
+  try {
+    const saved = localStorage.getItem(VOLUME_KEY);
+    if (saved !== null) {
+      const value = Number(saved);
+      if (Number.isFinite(value)) return Math.max(0, Math.min(100, Math.round(value)));
+    }
+  } catch {}
+  return 13;
+}
+function saveVolume(percent: number) {
+  try {
+    localStorage.setItem(VOLUME_KEY, String(percent));
+  } catch {}
+}
+
 // The clip is mastered loud, so the slider spans a fifth of full volume.
 const gain = (percent: number) => (percent / 100) * 0.2;
-let volume = 13;
+let volume = loadVolume();
 audio.volume = gain(volume);
 let output: { context: AudioContext; level: GainNode; analyser: AnalyserNode; bins: Float32Array<ArrayBuffer> } | undefined;
 
@@ -255,7 +272,8 @@ function unsilence() {
 }
 
 function setVolume(percent: number) {
-  volume = Math.max(0, Math.min(100, percent));
+  volume = Math.max(0, Math.min(100, Math.round(percent)));
+  saveVolume(volume);
   silenced = false;
   setLevel();
   audio.muted = volume === 0;
