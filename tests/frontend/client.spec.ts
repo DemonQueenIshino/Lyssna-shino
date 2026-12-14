@@ -19880,6 +19880,81 @@ test("TTML Creator spectrogram zooms, scrolls, reads out and seeks", async ({
   ).toBe(null);
 });
 
+test("TTML Creator spectrogram switches between linear and logarithmic scales", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, false);
+  await openSettings(page, "Tools");
+  await page.getByRole("switch", { name: "TTML Creator", exact: true }).check();
+  await page
+    .getByRole("dialog", { name: "Lyssna settings" })
+    .getByRole("button", { name: "Close settings" })
+    .click();
+  await page
+    .locator(".player-extras")
+    .getByTitle("TTML Creator", { exact: true })
+    .click();
+  await page.getByRole("button", { name: "Spectrogram", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Spectrogram" });
+  const asked = () =>
+    page.evaluate(() =>
+      (window as any).__clientTest.commands
+        .filter((entry: any) => entry.command === "track_spectrogram")
+        .map((entry: any) => entry.args),
+    );
+  const pitchToggle = panel.getByRole("button", {
+    name: "Logarithmic pitch scale",
+  });
+  const volumeToggle = panel.getByRole("button", {
+    name: "Logarithmic volume",
+  });
+  await expect(pitchToggle).toHaveAttribute("aria-pressed", "false");
+  await expect(volumeToggle).toHaveAttribute("aria-pressed", "false");
+
+  await pitchToggle.click();
+  await expect(pitchToggle).toHaveAttribute("aria-pressed", "true");
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem("lyssna.ttml-spectrum-pitch-scale"),
+    ),
+  ).toBe('"log"');
+  await expect(panel.locator(".ttml-spectrum-scale")).toContainText("100");
+  await expect(panel.locator(".ttml-spectrum-scale")).toContainText("1k");
+  await expect
+    .poll(async () =>
+      (await asked()).some((args: any) => args.pitchScale === "log"),
+    )
+    .toBe(true);
+
+  const plot = panel.locator(".ttml-spectrum-plot");
+  const box = (await plot.boundingBox())!;
+  await page.mouse.move(box.x + 200, box.y + box.height / 2);
+  await expect(panel.locator(".ttml-spectrum-tip")).toHaveText(
+    /^00:01\.000 \((?:9\d\d Hz|1\.0\d kHz) \/ [A-G]#?\d+\)$/,
+  );
+  await page.mouse.move(box.x + 200, box.y + box.height - 2);
+  await expect(panel.locator(".ttml-spectrum-tip")).toHaveText(
+    /^00:01\.000 \(5\d Hz \/ [A-G]#?\d+\)$/,
+  );
+
+  await volumeToggle.click();
+  await expect(volumeToggle).toHaveAttribute("aria-pressed", "true");
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem("lyssna.ttml-spectrum-volume-scale"),
+    ),
+  ).toBe('"log"');
+  await expect
+    .poll(async () =>
+      (await asked()).some(
+        (args: any) =>
+          args.pitchScale === "log" && args.volumeScale === "log",
+      ),
+    )
+    .toBe(true);
+});
+
 test("TTML Creator finds the tempo and draws a beat grid", async ({
   page,
 }) => {

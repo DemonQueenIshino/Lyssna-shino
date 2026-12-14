@@ -33,11 +33,36 @@ pub(crate) const FORMATS: [(AudioFileFormat, usize); 7] = [
 // Matches AMLL's TTML tool (its MIT wasm-spectrogram engine): an unwindowed
 // 1024-point FFT every 64 samples, up to 20 kHz on a linear axis.
 const WINDOW: usize = 1024;
+const LOG_WINDOW: usize = 2048;
 const HOP: usize = 64;
 const TOP_HZ: f64 = 20_000.0;
+pub(crate) const LOG_MIN_HZ: f64 = 50.0;
+pub(crate) const LOG_DB_RANGE: f64 = 96.0;
 /// Levels are sent as 16-bit fractions of this so gain can be applied later.
 pub(crate) const LEVEL_SPAN: f64 = 4.0;
 const KEPT_PCM: usize = 2;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PitchScale {
+    #[default]
+    Linear,
+    Log,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum VolumeScale {
+    #[default]
+    Linear,
+    Log,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SpectrogramScales {
+    pub(crate) pitch: PitchScale,
+    pub(crate) volume: VolumeScale,
+}
 
 static RECENT: Mutex<VecDeque<(String, Arc<Vec<u8>>)>> = Mutex::new(VecDeque::new());
 
@@ -112,7 +137,8 @@ pub(crate) fn track_pcm(session: &Session, uri: &str) -> Result<Arc<Vec<i16>>> {
 
 /// `log10(1 + magnitude)` levels from 1 bin above 0 Hz at the bottom row to
 /// 20 kHz at the top, row by row from the top, for `columns` slices of
-/// `from_ms..to_ms`, as little-endian 16-bit fractions of `LEVEL_SPAN`.
+/// `from_ms..to_ms`, as little-endian 16-bit fractions of `LEVEL_SPAN` (linear)
+/// or decibels over `LOG_DB_RANGE` (`VolumeScale::Log`).
 pub(crate) fn track_spectrogram(
     session: &Session,
     uri: &str,
@@ -120,13 +146,15 @@ pub(crate) fn track_spectrogram(
     to_ms: f64,
     columns: usize,
     rows: usize,
+    scales: SpectrogramScales,
 ) -> Result<Vec<u8>> {
     let stereo = track_pcm(session, uri)?;
     let mono = mono_of(&stereo[frames(&stereo, from_ms, to_ms)]);
-    Ok(spectrogram_tile(
+    Ok(spectrogram_tile_scaled(
         &mono,
         columns.clamp(1, 8192),
         rows.clamp(8, 1024),
+        scales,
     ))
 }
 
@@ -177,13 +205,14 @@ pub(crate) fn pcm_spectrogram<S: Sample>(
     to_ms: f64,
     columns: usize,
     rows: usize,
+    scales: SpectrogramScales,
 ) -> Vec<u8> {
     let mut mono = mono_of(&stereo[frames(stereo, from_ms, to_ms)]);
     // Keep the last file tile on the same time scale as the full tiles.
     let tile_ms = (to_ms - from_ms).clamp(0.0, 5000.0);
     let tile_frames = (tile_ms * f64::from(librespot_playback::SAMPLE_RATE) / 1000.0).round();
     mono.resize(mono.len().max(tile_frames as usize), 0.0);
-    spectrogram_tile(&mono, columns.clamp(1, 8192), rows.clamp(8, 1024))
+    spectrogram_tile_scaled(&mono, columns.clamp(1, 8192), rows.clamp(8, 1024), scales)
 }
 
 pub(crate) fn decode_creator_file(bytes: Vec<u8>) -> Result<Vec<i16>> {
@@ -500,39 +529,130 @@ fn display_peaks(peaks: Vec<f64>) -> Vec<u8> {
         .collect()
 }
 
+#[cfg(test)]
 pub(crate) fn spectrogram_tile(slice: &[f32], columns: usize, rows: usize) -> Vec<u8> {
+    spectrogram_tile_scaled(slice, columns, rows, SpectrogramScales::default())
+}
+
+pub(crate) fn spectrogram_tile_scaled(
+    slice: &[f32],
+    columns: usize,
+    rows: usize,
+    scales: SpectrogramScales,
+) -> Vec<u8> {
+    let SpectrogramScales { pitch, volume } = scales;
     let rate = f64::from(librespot_playback::SAMPLE_RATE);
     let mut tile = vec![0u8; columns * rows * 2];
-    if slice.len() < WINDOW {
+    let win_size = if pitch == PitchScale::Log && slice.len() >= LOG_WINDOW {
+        LOG_WINDOW
+    } else {
+        WINDOW
+    };
+    if slice.len() < win_size || columns == 0 || rows == 0 {
         return tile;
     }
-    let times = (slice.len() - WINDOW) / HOP + 1;
-    let bins = ((TOP_HZ / (rate / WINDOW as f64)).round() as usize).min(WINDOW / 2);
-    let scale = 9.0 / (2.0 * WINDOW as f64).sqrt();
+    let times = (slice.len() - win_size) / HOP + 1;
+    let bin_hz = rate / win_size as f64;
+    let bins = match pitch {
+        PitchScale::Linear => ((TOP_HZ / bin_hz).round() as usize).min(win_size / 2),
+        PitchScale::Log => ((TOP_HZ / bin_hz).ceil() as usize + 1).min(win_size / 2),
+    };
+    let use_hann = pitch == PitchScale::Log || volume == VolumeScale::Log;
+    let hann: Option<Vec<f64>> = use_hann.then(|| {
+        (0..win_size)
+            .map(|index| 0.5 - 0.5 * (TAU * index as f64 / win_size as f64).cos())
+            .collect()
+    });
+    let coherent = if use_hann { 2.0 } else { 1.0 };
+    let linear_scale = coherent * 9.0 / (2.0 * win_size as f64).sqrt();
+    let db_norm = 4.0 / win_size as f64;
+    let log_rows: Option<Vec<(f64, f64, f64)>> = (pitch == PitchScale::Log).then(|| {
+        let hz_at = |u: f64| LOG_MIN_HZ * (TOP_HZ / LOG_MIN_HZ).powf(u);
+        let bin_of = |u: f64| (hz_at(u) / bin_hz).clamp(1.0, (bins - 1) as f64);
+        (0..rows)
+            .map(|row| {
+                (
+                    bin_of(row as f64 / rows as f64),
+                    bin_of((row + 1) as f64 / rows as f64),
+                    bin_of((row as f64 + 0.5) / rows as f64),
+                )
+            })
+            .collect()
+    });
     let bin_at = |row: usize| row as f64 / rows as f64 * (bins - 1) as f64 + 1.0;
-    let fft = Fft::new(WINDOW);
-    let mut window = vec![0f64; WINDOW];
+    let fft = Fft::new(win_size);
+    let mut window = vec![0f64; win_size];
     let time_step = (times - 1) as f64 / columns as f64;
+    let interp = |levels: &[f64], b: f64| -> f64 {
+        let lo = (b.floor() as usize).min(levels.len() - 1);
+        let hi = (lo + 1).min(levels.len() - 1);
+        let frac = b - lo as f64;
+        levels[lo] * (1.0 - frac) + levels[hi] * frac
+    };
     for column in 0..columns {
         let first = (column as f64 * time_step + 0.5) as usize * HOP;
-        for (slot, &sample) in window.iter_mut().zip(&slice[first..first + WINDOW]) {
-            *slot = f64::from(sample);
+        if let Some(hann) = &hann {
+            for ((slot, &sample), &weight) in window
+                .iter_mut()
+                .zip(&slice[first..first + win_size])
+                .zip(hann)
+            {
+                *slot = f64::from(sample) * weight;
+            }
+        } else {
+            for (slot, &sample) in window.iter_mut().zip(&slice[first..first + win_size]) {
+                *slot = f64::from(sample);
+            }
         }
         let levels: Vec<f64> = fft.power(&window)[..bins]
             .iter()
-            .map(|power| (power.sqrt() * scale + 1.0).log10())
+            .map(|power| match volume {
+                VolumeScale::Linear => {
+                    ((power.sqrt() * linear_scale + 1.0).log10() / LEVEL_SPAN).clamp(0.0, 1.0)
+                }
+                VolumeScale::Log => {
+                    let amp = power.sqrt() * db_norm;
+                    if amp <= 1e-5 {
+                        0.0
+                    } else {
+                        let db = 20.0 * amp.log10();
+                        ((db + LOG_DB_RANGE) / LOG_DB_RANGE).clamp(0.0, 1.0)
+                    }
+                }
+            })
             .collect();
-        for row in 0..rows {
-            let from = (bin_at(row) as usize).min(bins - 1);
-            let to = (bin_at(row + 1) as usize).min(bins);
-            let level = if from >= to {
-                levels[from]
-            } else {
-                levels[from..to].iter().copied().fold(0f64, f64::max)
-            };
-            let encoded = ((level / LEVEL_SPAN).clamp(0.0, 1.0) * 65535.0).round() as u16;
-            let at = ((rows - 1 - row) * columns + column) * 2;
-            tile[at..at + 2].copy_from_slice(&encoded.to_le_bytes());
+        if let Some(log_rows) = &log_rows {
+            for (row, &(b0, b1, bc)) in log_rows.iter().enumerate() {
+                let level = if b1 - b0 <= 1.0 {
+                    interp(&levels, bc)
+                } else {
+                    let mut peak = interp(&levels, b0).max(interp(&levels, b1));
+                    let k_start = b0.ceil() as usize;
+                    let k_end = (b1.floor() as usize).min(levels.len() - 1);
+                    if k_start <= k_end {
+                        for &val in &levels[k_start..=k_end] {
+                            peak = peak.max(val);
+                        }
+                    }
+                    peak
+                };
+                let encoded = (level.clamp(0.0, 1.0) * 65535.0).round() as u16;
+                let at = ((rows - 1 - row) * columns + column) * 2;
+                tile[at..at + 2].copy_from_slice(&encoded.to_le_bytes());
+            }
+        } else {
+            for row in 0..rows {
+                let from = (bin_at(row) as usize).min(bins - 1);
+                let to = (bin_at(row + 1) as usize).min(bins);
+                let level = if from >= to {
+                    levels[from]
+                } else {
+                    levels[from..to].iter().copied().fold(0f64, f64::max)
+                };
+                let encoded = (level.clamp(0.0, 1.0) * 65535.0).round() as u16;
+                let at = ((rows - 1 - row) * columns + column) * 2;
+                tile[at..at + 2].copy_from_slice(&encoded.to_le_bytes());
+            }
         }
     }
     tile
@@ -664,6 +784,79 @@ mod tests {
         assert!((11..=12).contains(&loudest), "{column:?}");
         assert!(column[loudest] > 25_000, "{column:?}");
         assert!(column[0] < column[loudest] / 3, "{column:?}");
+    }
+
+    #[test]
+    fn log_pitch_places_1khz_in_the_middle_and_separates_low_octaves() {
+        let rate = f64::from(librespot_playback::SAMPLE_RATE);
+        let tone_row = |hz: f64| {
+            let samples: Vec<f32> = (0..rate as usize)
+                .map(|index| (TAU * hz * index as f64 / rate).sin() as f32)
+                .collect();
+            let tile = levels(&spectrogram_tile_scaled(
+                &samples,
+                10,
+                16,
+                SpectrogramScales {
+                    pitch: PitchScale::Log,
+                    volume: VolumeScale::Linear,
+                },
+            ));
+            let column: Vec<u16> = (0..16).map(|row| tile[row * 10 + 5]).collect();
+            let loudest = (0..16).max_by_key(|&row| column[row]).unwrap();
+            (loudest, column)
+        };
+        // Geometric midpoint sqrt(50 * 20000) = 1000 Hz lands near the middle row.
+        let (row_1k, col_1k) = tone_row(1000.0);
+        assert!((7..=8).contains(&row_1k), "{col_1k:?}");
+        assert!(col_1k[row_1k] > 25_000, "{col_1k:?}");
+        // 200 Hz sits well above the bottom row (~23% up, around row 12 from top).
+        let (row_200, col_200) = tone_row(200.0);
+        assert!((11..=13).contains(&row_200), "{col_200:?}");
+        // 5 kHz sits near the top quarter (~77% up, around row 3 from top).
+        let (row_5k, col_5k) = tone_row(5000.0);
+        assert!((3..=4).contains(&row_5k), "{col_5k:?}");
+    }
+
+    #[test]
+    fn log_volume_steps_evenly_in_decibels() {
+        let rate = f64::from(librespot_playback::SAMPLE_RATE);
+        // Exact bin-23 center for a 1024-sample window avoids scalloping loss.
+        let hz = 23.0 * rate / WINDOW as f64;
+        let peak_at = |amp: f64| {
+            let samples: Vec<f32> = (0..rate as usize / 4)
+                .map(|index| (amp * (TAU * hz * index as f64 / rate).sin()) as f32)
+                .collect();
+            let tile = levels(&spectrogram_tile_scaled(
+                &samples,
+                6,
+                16,
+                SpectrogramScales {
+                    pitch: PitchScale::Linear,
+                    volume: VolumeScale::Log,
+                },
+            ));
+            (0..16).map(|row| tile[row * 6 + 3]).max().unwrap()
+        };
+        let enc_0 = peak_at(1.0);
+        let enc_20 = peak_at(0.1);
+        let enc_40 = peak_at(0.01);
+        assert!(enc_0 > 64_000, "0 dBFS peak {enc_0}");
+        let step_1 = i32::from(enc_0) - i32::from(enc_20);
+        let step_2 = i32::from(enc_20) - i32::from(enc_40);
+        assert!((step_1 - 13_653).abs() < 150, "step_1 {step_1}");
+        assert!((step_1 - step_2).abs() < 50, "steps {step_1} vs {step_2}");
+        let silent = vec![0.0f32; WINDOW * 2];
+        let silent_tile = levels(&spectrogram_tile_scaled(
+            &silent,
+            4,
+            8,
+            SpectrogramScales {
+                pitch: PitchScale::Linear,
+                volume: VolumeScale::Log,
+            },
+        ));
+        assert!(silent_tile.iter().all(|&value| value == 0));
     }
 
     #[test]
