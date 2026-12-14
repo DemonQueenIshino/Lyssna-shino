@@ -114,4 +114,33 @@ describe("spectrogram assistant", () => {
       assistSpectrumTiming([tile()], 5000, 3500, false, exact),
     ).toBeUndefined();
   });
+
+  it("samples log-mapped vocal rows when pitchScale is log", () => {
+    const logTile = () => {
+      const data = new Uint16Array(columns * rows);
+      // 200 Hz–5 kHz sits around rows 59..196 in log pitch (above linear's 192..253).
+      for (let row = 60; row <= 190; row++)
+        for (let column = 125; column < 250; column++)
+          data[row * columns + column] = 40_000;
+      return { index: 0, data, columns, rows };
+    };
+    const start = assistSpectrumTiming(
+      [logTile()],
+      5000,
+      1060,
+      false,
+      exact,
+      "log",
+    )!;
+    expect(Math.abs(start - 1000)).toBeLessThanOrEqual(8);
+    const end = assistSpectrumTiming(
+      [logTile()],
+      5000,
+      1950,
+      true,
+      exact,
+      "log",
+    )!;
+    expect(Math.abs(end - 2000)).toBeLessThanOrEqual(8);
+  });
 });

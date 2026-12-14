@@ -3,6 +3,9 @@ import {
   colourIndex,
   noteName,
   paletteTable,
+  pitchHzAt,
+  pitchPosition,
+  pitchTicks,
   rulerStep,
   vocalLanes,
 } from "./ttml-spectrogram";
@@ -14,6 +17,37 @@ test("gain scales a level onto the palette and stops at the top", () => {
   expect(colourIndex(quarter / 4, 1)).toBe(64);
   expect(colourIndex(quarter / 4, 2)).toBe(128);
   expect(colourIndex(65535, 8)).toBe(255);
+});
+
+test("logarithmic volume maps decibel steps evenly and keeps silence at zero", () => {
+  expect(colourIndex(0, 8, "log")).toBe(0);
+  expect(colourIndex(65535, 3, "log")).toBe(255);
+  const encMinus24 = Math.round(((96 - 24) / 96) * 65535);
+  const encMinus36 = Math.round(((96 - 36) / 96) * 65535);
+  const encMinus48 = Math.round(((96 - 48) / 96) * 65535);
+  const step1 =
+    colourIndex(encMinus24, 3, "log") - colourIndex(encMinus36, 3, "log");
+  const step2 =
+    colourIndex(encMinus36, 3, "log") - colourIndex(encMinus48, 3, "log");
+  expect(Math.abs(step1 - step2)).toBeLessThanOrEqual(1);
+  // Each +2× gain step adds +12 dB in log mode.
+  expect(colourIndex(encMinus48, 5, "log")).toBe(
+    colourIndex(encMinus36, 3, "log"),
+  );
+});
+
+test("logarithmic pitch scale maps octaves evenly and places 1 kHz at midpoint", () => {
+  expect(pitchPosition(50, "log")).toBe(0);
+  expect(pitchPosition(1000, "log")).toBeCloseTo(0.5, 6);
+  expect(pitchPosition(20000, "log")).toBeCloseTo(1, 6);
+  for (const hz of [80, 200, 440, 1000, 5000, 15000]) {
+    expect(pitchHzAt(pitchPosition(hz, "log"), "log")).toBeCloseTo(hz, 4);
+  }
+  expect(pitchTicks("log", 210)).toEqual([
+    20000, 10000, 5000, 2000, 1000, 500, 200, 100,
+  ]);
+  expect(pitchTicks("log", 120)).toEqual([10000, 5000, 1000, 500, 100]);
+  expect(pitchTicks("linear", 210)).toEqual([20000, 15000, 10000, 5000]);
 });
 
 test("Icy Blue runs from black through blue to white", () => {

@@ -4,8 +4,10 @@ import {
   Crosshair,
   Eye,
   EyeOff,
+  Music2,
   Plus,
   Settings2,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import { rpc } from "./bridge";
@@ -34,7 +36,7 @@ import {
 import { BeatControls } from "./ttml-beat-controls";
 import { gridStep, snapTime, type Beat } from "./beat-tempo";
 import { useBeatMetronome } from "./beat-metronome";
-import { assistSpectrumTiming } from "./spectrum-timing";
+import { assistSpectrumTiming, type PitchScale } from "./spectrum-timing";
 import type { TimingAssistance } from "./timing-assistance";
 
 const TILE_MS = 5000;
@@ -42,8 +44,12 @@ const FOLLOW_AFTER_MS = 5000;
 const DETAIL = [512, 1024, 2048, 4096, 8192];
 const ROWS = 256;
 const TOP_HZ = 20000;
+export const LOG_MIN_HZ = 50;
 // The backend sends levels as 16-bit fractions of this.
 const LEVEL_SPAN = 4;
+const LOG_DB_RANGE = 96;
+const LOG_FLOOR_DB = -80;
+const LOG_SPAN_DB = 76;
 const RULER = 30;
 const SNAP_PX = 7;
 const MIN_ZOOM = 50;
@@ -51,10 +57,63 @@ const MAX_ZOOM = 10000;
 const KEPT_TILES = 80;
 const NOTES = "C C# D D# E F F# G G# A A# B".split(" ");
 
+export type { PitchScale };
+export type VolumeScale = "linear" | "log";
+const validScale = (value: unknown): value is "linear" | "log" =>
+  value === "linear" || value === "log";
+
 export { paletteTable };
 
-export const colourIndex = (encoded: number, gain: number) =>
-  Math.min(255, Math.floor((encoded / 65535) * LEVEL_SPAN * gain * 255 + 0.5));
+export function pitchPosition(
+  hz: number,
+  scale: PitchScale = "linear",
+): number {
+  if (scale === "log") {
+    if (hz <= LOG_MIN_HZ) return 0;
+    return Math.max(
+      0,
+      Math.min(1, Math.log(hz / LOG_MIN_HZ) / Math.log(TOP_HZ / LOG_MIN_HZ)),
+    );
+  }
+  return Math.max(0, Math.min(1, hz / TOP_HZ));
+}
+
+export function pitchHzAt(
+  position: number,
+  scale: PitchScale = "linear",
+): number {
+  const clamped = Math.max(0, Math.min(1, position));
+  return scale === "log"
+    ? LOG_MIN_HZ * (TOP_HZ / LOG_MIN_HZ) ** clamped
+    : clamped * TOP_HZ;
+}
+
+export function pitchTicks(scale: PitchScale, plotHeight: number): number[] {
+  if (scale === "linear") return [20000, 15000, 10000, 5000];
+  return plotHeight < 160
+    ? [10000, 5000, 1000, 500, 100]
+    : [20000, 10000, 5000, 2000, 1000, 500, 200, 100];
+}
+
+export const colourIndex = (
+  encoded: number,
+  gain: number,
+  volumeScale: VolumeScale = "linear",
+) => {
+  if (volumeScale === "log") {
+    if (encoded <= 0) return 0;
+    const db = (encoded / 65535 - 1) * LOG_DB_RANGE + (gain - 3) * 6;
+    const normalized = Math.max(
+      0,
+      Math.min(1, (db - LOG_FLOOR_DB) / LOG_SPAN_DB),
+    );
+    return Math.floor(normalized * 255 + 0.5);
+  }
+  return Math.min(
+    255,
+    Math.floor((encoded / 65535) * LEVEL_SPAN * gain * 255 + 0.5),
+  );
+};
 
 export function noteName(hz: number) {
   if (hz < 8) return "";
@@ -197,6 +256,7 @@ function Tile({
   width,
   table,
   gain,
+  volumeScale,
 }: {
   data: Uint16Array;
   columns: number;
@@ -204,6 +264,7 @@ function Tile({
   width: number;
   table: Uint8ClampedArray;
   gain: number;
+  volumeScale: VolumeScale;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
@@ -211,11 +272,11 @@ function Tile({
     if (!context) return;
     const image = context.createImageData(columns, ROWS);
     for (let index = 0; index < columns * ROWS; index++) {
-      const at = colourIndex(data[index], gain) * 4;
+      const at = colourIndex(data[index], gain, volumeScale) * 4;
       image.data.set(table.subarray(at, at + 4), index * 4);
     }
     context.putImageData(image, 0, 0);
-  }, [data, columns, table, gain]);
+  }, [data, columns, table, gain, volumeScale]);
   return (
     <canvas
       ref={canvas}
@@ -317,6 +378,16 @@ export function TtmlSpectrogram({
     "lyssna.ttml-spectrum-every-line",
     true,
     isBoolean,
+  );
+  const [pitchScale, setPitchScale] = useStored<PitchScale>(
+    "lyssna.ttml-spectrum-pitch-scale",
+    "linear",
+    validScale,
+  );
+  const [volumeScale, setVolumeScale] = useStored<VolumeScale>(
+    "lyssna.ttml-spectrum-volume-scale",
+    "linear",
+    validScale,
   );
   const [zoom, setZoom] = useState(() =>
     stored("lyssna.ttml-spectrum-zoom", 200, isNumber),
@@ -520,14 +591,20 @@ export function TtmlSpectrogram({
   const shownTiles = useRef(visible);
   const heardIn = (index: number) =>
     covered ? `|${coveredIn(covered, index)}` : "";
+  const scaleTag =
+    pitchScale === "linear" && volumeScale === "linear"
+      ? ""
+      : `|${pitchScale}:${volumeScale}`;
   for (let index = firstTile; width && index <= lastTile; index++) {
     const heard = heardIn(index);
-    const key = `${source}|${index}|${detail}${heard}`;
+    const key = `${source}|${index}|${detail}${scaleTag}${heard}`;
     let data = tiles.get(key);
     let columns = detail;
     if (!data)
       for (const other of DETAIL) {
-        const fallback = tiles.get(`${source}|${index}|${other}${heard}`);
+        const fallback = tiles.get(
+          `${source}|${index}|${other}${scaleTag}${heard}`,
+        );
         if (fallback) {
           data = fallback;
           columns = other;
@@ -535,7 +612,7 @@ export function TtmlSpectrogram({
         }
       }
     if (!data && covered) {
-      const last = latest.get(`${source}|${index}`);
+      const last = latest.get(`${source}|${index}${scaleTag}`);
       if (last) ({ data, columns } = last);
     }
     if (data) visible.push({ index, data, columns });
@@ -544,7 +621,7 @@ export function TtmlSpectrogram({
   useEffect(() => {
     if (!width || failed === source) return;
     for (let index = firstTile; index <= lastTile; index++) {
-      const key = `${source}|${index}|${detail}${heardIn(index)}`;
+      const key = `${source}|${index}|${detail}${scaleTag}${heardIn(index)}`;
       if (tiles.has(key) || asked.has(key)) continue;
       asked.add(key);
       rpc<ArrayBuffer | number[]>("track_spectrogram", {
@@ -554,13 +631,20 @@ export function TtmlSpectrogram({
         toMs: (index + 1) * TILE_MS,
         columns: detail,
         rows: ROWS,
+        ...(pitchScale !== "linear" ? { pitchScale } : {}),
+        ...(volumeScale !== "linear" ? { volumeScale } : {}),
       })
         .then((result) => {
           const data = Array.isArray(result)
             ? Uint16Array.from(result)
             : new Uint16Array(result);
           if (data.length === detail * ROWS) {
-            keep(key, data, covered ? `${source}|${index}` : undefined, detail);
+            keep(
+              key,
+              data,
+              covered ? `${source}|${index}${scaleTag}` : undefined,
+              detail,
+            );
             setLoaded((count) => count + 1);
           }
         })
@@ -578,6 +662,9 @@ export function TtmlSpectrogram({
     detail,
     width,
     failed,
+    pitchScale,
+    volumeScale,
+    scaleTag,
     covered && JSON.stringify(covered),
   ]);
 
@@ -729,6 +816,7 @@ export function TtmlSpectrogram({
     assistance,
     heard,
     duration,
+    pitchScale,
   });
   dragging.current = {
     lines,
@@ -741,6 +829,7 @@ export function TtmlSpectrogram({
     assistance,
     heard,
     duration,
+    pitchScale,
   };
   useEffect(() => {
     if (!drag) return;
@@ -757,6 +846,7 @@ export function TtmlSpectrogram({
         assistance,
         heard,
         duration,
+        pitchScale,
       } = dragging.current;
       const shift = event.clientX - drag.x;
       if (!moved && Math.abs(shift) < 3) return;
@@ -775,6 +865,7 @@ export function TtmlSpectrogram({
           time - heard,
           drag.edge === "end",
           assistance,
+          pitchScale,
         );
         if (found !== undefined) time = found + heard;
       }
@@ -909,9 +1000,16 @@ export function TtmlSpectrogram({
   const plotHeight = height - RULER;
   const hoverHz =
     hover && hover.y > RULER
-      ? (1 - (hover.y - RULER) / plotHeight) * TOP_HZ
+      ? pitchHzAt(1 - (hover.y - RULER) / plotHeight, pitchScale)
       : null;
+  const hoverFreqText =
+    hoverHz === null
+      ? null
+      : pitchScale === "log" && Math.round(hoverHz) < 1000
+        ? `${Math.round(hoverHz)} Hz`
+        : `${(hoverHz / 1000).toFixed(2)} kHz`;
   const gainFill = ((gain - 0.5) / 7.5) * 100;
+  const gainDb = (gain - 3) * 6;
 
   return (
     <section className="ttml-spectrum" aria-label="Spectrogram">
@@ -925,13 +1023,23 @@ export function TtmlSpectrogram({
       <div className="ttml-spectrum-body" style={{ height }}>
         <div className="ttml-spectrum-side">
           <div className="ttml-spectrum-scale" style={{ top: RULER }}>
-            {[20000, 15000, 10000, 5000].map((hz) => (
-              <span key={hz} style={{ bottom: `${(hz / TOP_HZ) * 100}%` }}>
-                {hz / 1000}k
+            {pitchTicks(pitchScale, plotHeight).map((hz) => (
+              <span
+                key={hz}
+                style={{ bottom: `${pitchPosition(hz, pitchScale) * 100}%` }}
+              >
+                {hz >= 1000 ? `${hz / 1000}k` : hz}
               </span>
             ))}
           </div>
-          <label className="ttml-spectrum-gain" title={`Gain ${gain}×`}>
+          <label
+            className="ttml-spectrum-gain"
+            title={
+              volumeScale === "log"
+                ? `Gain ${gain}× (${gainDb >= 0 ? "+" : ""}${gainDb} dB)`
+                : `Gain ${gain}×`
+            }
+          >
             <input
               type="range"
               aria-label="Spectrogram gain"
@@ -986,6 +1094,7 @@ export function TtmlSpectrogram({
                   width={tilePx}
                   table={table}
                   gain={gain}
+                  volumeScale={volumeScale}
                 />
               ))}
               {beatLines.map((line) => (
@@ -1080,8 +1189,8 @@ export function TtmlSpectrogram({
           {hover && !drag && (
             <div className="ttml-spectrum-tip" style={{ left: hover.x }}>
               {formatTime(Math.round(hoverMs))}
-              {hoverHz !== null &&
-                ` (${(hoverHz / 1000).toFixed(2)} kHz / ${noteName(hoverHz)})`}
+              {hoverFreqText !== null &&
+                ` (${hoverFreqText} / ${noteName(hoverHz!)})`}
             </div>
           )}
         </div>
@@ -1116,6 +1225,28 @@ export function TtmlSpectrogram({
         >
           <Crosshair size={15} />
           <span className="ttml-label">Center playhead</span>
+        </button>
+        <button
+          className={`ttml-spectrum-tool${pitchScale === "log" ? " on" : ""}`}
+          aria-pressed={pitchScale === "log"}
+          aria-label="Logarithmic pitch scale"
+          title="Use a logarithmic frequency scale (50 Hz – 20 kHz)"
+          onClick={() => setPitchScale(pitchScale === "log" ? "linear" : "log")}
+        >
+          <Music2 size={15} />
+          <span className="ttml-label">Log pitch</span>
+        </button>
+        <button
+          className={`ttml-spectrum-tool${volumeScale === "log" ? " on" : ""}`}
+          aria-pressed={volumeScale === "log"}
+          aria-label="Logarithmic volume"
+          title="Show intensity on a decibel scale"
+          onClick={() =>
+            setVolumeScale(volumeScale === "log" ? "linear" : "log")
+          }
+        >
+          <SlidersHorizontal size={15} />
+          <span className="ttml-label">Log volume</span>
         </button>
         <BeatControls
           uri={uri}

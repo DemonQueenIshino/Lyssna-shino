@@ -7,19 +7,25 @@ export type TimingSpectrumTile = {
   rows: number;
 };
 
+export type PitchScale = "linear" | "log";
+
 const STEP_MS = 8;
 const RADIUS_MS = 120;
 const WINDOW = 3;
 const BANDS = 16;
 const SAMPLES_PER_BAND = 3;
 
-// Tiles run linearly from 20 kHz in the top row; the bands read 200 Hz to
-// 5 kHz, where voices are.
+// Tiles run from 20 kHz at the top row; the bands read 200 Hz to 5 kHz,
+// where voices are.
 const TOP_HZ = 20_000;
-const positions = Array.from(
+const LOG_MIN_HZ = 50;
+const vocalHz = Array.from(
   { length: BANDS * SAMPLES_PER_BAND },
-  (_, index) =>
-    1 - (200 * 25 ** ((index + 0.5) / (BANDS * SAMPLES_PER_BAND))) / TOP_HZ,
+  (_, index) => 200 * 25 ** ((index + 0.5) / (BANDS * SAMPLES_PER_BAND)),
+);
+const linearPositions = vocalHz.map((hz) => 1 - hz / TOP_HZ);
+const logPositions = vocalHz.map(
+  (hz) => 1 - Math.log(hz / LOG_MIN_HZ) / Math.log(TOP_HZ / LOG_MIN_HZ),
 );
 
 /** Find a nearby rise or fall in vocal-band energy in the loaded audio. */
@@ -29,8 +35,10 @@ export function assistSpectrumTiming(
   target: number,
   ending: boolean,
   { softness, accuracy }: TimingAssistance,
+  pitchScale: PitchScale = "linear",
 ): number | undefined {
   if (!tiles.length || softness === 100) return;
+  const rowPositions = pitchScale === "log" ? logPositions : linearPositions;
   const first = Math.ceil((target - RADIUS_MS) / STEP_MS);
   const last = Math.floor((target + RADIUS_MS) / STEP_MS);
   const count = last - first + 1;
@@ -51,8 +59,11 @@ export function assistSpectrumTiming(
       ((ms - tileIndex * tileMs) * tile.columns) / tileMs,
     );
     available[index] = 1;
-    for (let sample = 0; sample < positions.length; sample++) {
-      const row = Math.floor(positions[sample] * tile.rows);
+    for (let sample = 0; sample < rowPositions.length; sample++) {
+      const row = Math.min(
+        tile.rows - 1,
+        Math.max(0, Math.floor(rowPositions[sample] * tile.rows)),
+      );
       bands[index * BANDS + Math.floor(sample / SAMPLES_PER_BAND)] +=
         tile.data[row * tile.columns + column] / (65535 * SAMPLES_PER_BAND);
     }

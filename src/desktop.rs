@@ -6503,6 +6503,7 @@ fn audio_spectrum() -> Vec<u8> {
     crate::audio::spectrum().to_vec()
 }
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn track_spectrogram(
     uri: String,
     from_ms: f64,
@@ -6510,13 +6511,19 @@ async fn track_spectrogram(
     columns: usize,
     rows: usize,
     audio_id: Option<u32>,
+    pitch_scale: Option<crate::waveform::PitchScale>,
+    volume_scale: Option<crate::waveform::VolumeScale>,
     state: State<'_, Desktop>,
 ) -> std::result::Result<tauri::ipc::Response, String> {
+    let scales = crate::waveform::SpectrogramScales {
+        pitch: pitch_scale.unwrap_or_default(),
+        volume: volume_scale.unwrap_or_default(),
+    };
     if let Some(id) = audio_id {
         let pcm = state.0.creator_files.pcm(id).map_err(error)?;
         return tauri::async_runtime::spawn_blocking(move || {
             crate::waveform::with_pcm!(&pcm, |stereo| {
-                crate::waveform::pcm_spectrogram(stereo, from_ms, to_ms, columns, rows)
+                crate::waveform::pcm_spectrogram(stereo, from_ms, to_ms, columns, rows, scales)
             })
         })
         .await
@@ -6545,10 +6552,11 @@ async fn track_spectrogram(
                 .iter()
                 .map(|&pair| f32::from(i16::from_le_bytes(pair)) / 32768.0)
                 .collect();
-            Ok(crate::waveform::spectrogram_tile(
+            Ok(crate::waveform::spectrogram_tile_scaled(
                 &mono,
                 columns.clamp(1, 8192),
                 rows.clamp(8, 1024),
+                scales,
             ))
         })
         .await
@@ -6561,7 +6569,9 @@ async fn track_spectrogram(
         controls
             .session()
             .and_then(|session| {
-                crate::waveform::track_spectrogram(&session, &uri, from_ms, to_ms, columns, rows)
+                crate::waveform::track_spectrogram(
+                    &session, &uri, from_ms, to_ms, columns, rows, scales,
+                )
             })
             .inspect_err(|failure| {
                 if !crate::waveform::is_audio_key_refusal(failure) {
