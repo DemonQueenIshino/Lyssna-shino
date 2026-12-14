@@ -22,7 +22,29 @@ const NOT_HERE =
   "This needs the Lyssna app. On the website, export the .ttml file instead.";
 
 let track: Track | undefined;
-let volume = 70;
+const VOLUME_KEY = "lyssna.creator-volume";
+let volume = (() => {
+  try {
+    const saved = Number(localStorage.getItem(VOLUME_KEY));
+    return localStorage.getItem(VOLUME_KEY) !== null &&
+      Number.isFinite(saved) &&
+      saved >= 0 &&
+      saved <= 100
+      ? saved
+      : 70;
+  } catch {
+    return 70;
+  }
+})();
+
+function setVolume(percent: number) {
+  volume = Math.max(0, Math.min(100, Math.round(percent)));
+  music.volume = gain(volume);
+  if (clipLevel) clipLevel.gain.value = gain(volume);
+  try {
+    localStorage.setItem(VOLUME_KEY, String(volume));
+  } catch {}
+}
 let playing = false;
 let position = 0;
 let positionAt = performance.now();
@@ -145,6 +167,9 @@ export async function prepare(file: File) {
     is_local: true,
   };
   position = 0;
+  stop();
+  playing = false;
+  report();
 }
 
 /** Lyssna's API as the visitor signed in on lyssna.org, by its session cookie. */
@@ -464,9 +489,7 @@ function player(request: {
       positionAt = performance.now();
       return report(true);
     case "volume":
-      volume = Math.max(0, Math.min(100, Math.round(request.volume ?? 0)));
-      music.volume = gain(volume);
-      if (clipLevel) clipLevel.gain.value = gain(volume);
+      setVolume(request.volume ?? 0);
       return report();
   }
 }
@@ -538,9 +561,7 @@ async function invoke(command: string, args: any = {}) {
     case "stop_clip":
       return stop();
     case "creator_volume":
-      volume = args.volume;
-      music.volume = gain(volume);
-      if (clipLevel) clipLevel.gain.value = gain(volume);
+      setVolume(args.volume);
       return;
     case "hold_crossfade":
     case "creator_prepare":

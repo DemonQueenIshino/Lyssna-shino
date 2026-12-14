@@ -67,6 +67,84 @@ function hideAppOnly() {
     }
 }
 
+// A click before the app has settled is undone by its start-up route, and
+// the button toggles, so give each click time to show before another.
+async function showCreator(open: boolean) {
+  let clicked = -Infinity;
+  await waitFor(() => {
+    if (!!document.querySelector(".ttml-creator") === open) return true;
+    if (performance.now() < clicked + 400) return false;
+    const toggle = document.querySelector<HTMLButtonElement>(
+      ".player-extras button.ttml-button",
+    );
+    if (toggle) {
+      clicked = performance.now();
+      toggle.click();
+    }
+    return false;
+  });
+}
+
+const audioField = (field: EventTarget | null) =>
+  field instanceof HTMLInputElement &&
+  field.type === "file" &&
+  field.accept.includes(".mp3") &&
+  !start.contains(field);
+
+let feeding = false;
+async function feed(file: File) {
+  const audio = await waitFor(() =>
+    [...document.querySelectorAll<HTMLInputElement>('input[type="file"]')].find(
+      audioField,
+    ),
+  );
+  await waitFor(() =>
+    document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Load audio"]:not(:disabled)',
+    ),
+  );
+  const files = new DataTransfer();
+  files.items.add(file);
+  audio.files = files.files;
+  feeding = true;
+  try {
+    audio.dispatchEvent(new Event("change", { bubbles: true }));
+  } finally {
+    feeding = false;
+  }
+}
+
+// On the website the file is the song, so Load audio with another file
+// opens the creator on that song instead of timing this one against it.
+let switching = false;
+document.addEventListener(
+  "change",
+  (event) => {
+    if (feeding || !audioField(event.target)) return;
+    const file = (event.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    event.stopImmediatePropagation();
+    (event.target as HTMLInputElement).value = "";
+    if (switching) return;
+    switching = true;
+    void (async () => {
+      try {
+        await prepare(file);
+        await showCreator(false);
+        await showCreator(true);
+        await feed(file);
+      } catch (error) {
+        window.alert(
+          `${error instanceof Error ? error.message : error}. Try another file.`,
+        );
+      } finally {
+        switching = false;
+      }
+    })();
+  },
+  true,
+);
+
 let busy = false;
 async function begin(file: File) {
   if (busy) return;
@@ -80,35 +158,8 @@ async function begin(file: File) {
     return;
   }
   await import("../main");
-  // A click before the app has settled is undone by its start-up route, and
-  // the button toggles, so give each click time to show before another.
-  let clicked = -Infinity;
-  await waitFor(() => {
-    if (document.querySelector(".ttml-creator")) return true;
-    if (performance.now() < clicked + 400) return false;
-    const open = document.querySelector<HTMLButtonElement>(
-      ".player-extras button.ttml-button",
-    );
-    if (open) {
-      clicked = performance.now();
-      open.click();
-    }
-    return false;
-  });
-  const audio = await waitFor(() =>
-    [...document.querySelectorAll<HTMLInputElement>('input[type="file"]')].find(
-      (field) => field.accept.includes(".mp3") && !start.contains(field),
-    ),
-  );
-  await waitFor(() =>
-    document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Load audio"]:not(:disabled)',
-    ),
-  );
-  const files = new DataTransfer();
-  files.items.add(file);
-  audio.files = files.files;
-  audio.dispatchEvent(new Event("change", { bubbles: true }));
+  await showCreator(true);
+  await feed(file);
   hideAppOnly();
   const watch = new MutationObserver(hideAppOnly);
   watch.observe(document.body, { childList: true, subtree: true });
