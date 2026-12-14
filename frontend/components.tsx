@@ -1454,8 +1454,8 @@ function ContributorAvatar({
 }
 
 /** "Contributors:" with up to five stacked avatars, largest share first, and
- *  up to two of them named: those with more than 30% of the lyrics or at
- *  least 30% of the timing. */
+ *  up to two of them named: those with more than 30% of the lyrics, or at
+ *  least 30% of the words or of the timing. */
 function LyssnaContributors({
   credits,
   song,
@@ -1465,7 +1465,12 @@ function LyssnaContributors({
 }) {
   const shown = [...credits].sort((a, b) => b.share - a.share).slice(0, 5);
   const named = shown
-    .filter((person) => person.share > 30 || person.timing_share >= 30)
+    .filter(
+      (person) =>
+        person.share > 30 ||
+        person.text_share >= 30 ||
+        person.timing_share >= 30,
+    )
     .slice(0, 2);
   return (
     <span className="lyssna-contributors">

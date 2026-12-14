@@ -4044,6 +4044,52 @@ test("Lyssna lyrics list their contributors with stacked avatars", async ({
   await people([25, 25, 25, 25]);
   await expect(contributors.locator(".contributor-avatar")).toHaveCount(4);
   await expect(contributors.locator(".contributor-names")).toHaveCount(0);
+  // Writing most of the words names someone even when the timing was
+  // mostly another person's.
+  await page.evaluate((uri) => {
+    (window as any).__clientTest.emit({
+      type: "lyrics",
+      uri,
+      lyrics: {
+        source: "lyssna",
+        synced: true,
+        instrumental: false,
+        credits: [
+          {
+            user_id: "u1",
+            username: "Timer",
+            share: 64,
+            text_share: 41,
+            timing_share: 74,
+            original: true,
+          },
+          {
+            user_id: "u2",
+            username: "Writer",
+            share: 29,
+            text_share: 59,
+            timing_share: 18,
+            original: false,
+          },
+        ],
+        lines: [
+          {
+            text: "Only line",
+            start_ms: 1000,
+            end_ms: 3000,
+            background: false,
+            opposite: false,
+            words: [],
+            translation: "",
+            romanization: "",
+          },
+        ],
+      },
+    });
+  }, track.uri);
+  await expect(contributors.locator(".contributor-names")).toHaveText(
+    "Timer,Writer",
+  );
   // 30% of the timing is enough to be named, and Apple Music's original sync
   // shows with its own picture and opens the song's page.
   await page.evaluate((uri) => {
