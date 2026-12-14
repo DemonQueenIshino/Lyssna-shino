@@ -102,6 +102,7 @@ import { LyricWord } from "./lyric-word";
 import { LyricCountdown } from "./lyric-countdown";
 import { DISCORD_INVITE, useDiscordUsername } from "./discord";
 import { lyricOffset } from "./lyric-offset";
+import { textDirection } from "./text-direction";
 
 /** Artwork is HTTPS, a local JPEG preview of a cover being saved, or a
  * Local Files cover. */
@@ -1749,6 +1750,7 @@ const SectionHeading = memo(function SectionHeading({
   return (
     <div
       className={`lyric-section ${line.opposite ? "opposite" : ""}`}
+      dir={textDirection(`${line.section ?? ""} ${singer}`)}
       style={{ "--blur": `${blur}px` } as CSSProperties}
     >
       <span>{line.section}</span>
@@ -1824,6 +1826,7 @@ const LyricRow = memo(function LyricRow({
           ...(voiceRgb && { "--voice-rgb": voiceRgb }),
         } as CSSProperties
       }
+      dir={textDirection(lineText(line))}
       data-review-line={index}
       onClick={action.click}
       disabled={!synced}
@@ -1842,16 +1845,27 @@ const LyricRow = memo(function LyricRow({
           Spicy Lyrics they stay hidden unless asked for. */}
       {line.reading && (
         // Sung like the line above it, with calmer motion.
-        <span className="lyric-romanization sung">
+        <span
+          className="lyric-romanization sung"
+          dir={textDirection(lineText(line.reading))}
+        >
           <LyricWords line={line.reading} />
         </span>
       )}
       {translation && line.translation && (
-        <span className="lyric-translation">{line.translation}</span>
+        <span
+          className="lyric-translation"
+          dir={textDirection(line.translation)}
+        >
+          {line.translation}
+        </span>
       )}
     </button>
   );
 });
+
+const lineText = (line: Line) =>
+  line.words.length ? line.words.map((word) => word.text).join("") : line.text;
 
 const LyricWords = memo(function LyricWords({
   line,

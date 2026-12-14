@@ -14680,6 +14680,123 @@ test("credits follow a duet that ends on the right when asked", async ({
   await expect(credits).toHaveCSS("text-align", "start");
 });
 
+test("Persian duet lines read right to left on both sides", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  await page.evaluate((uri) => {
+    const line = (
+      text: string,
+      start: number,
+      opposite: boolean,
+      background = false,
+      timed = true,
+    ) => {
+      const words = text.split(" ").map((word, index) => ({
+        text: index ? ` ${word}` : word,
+        start_ms: start + index * 300,
+        end_ms: start + index * 300 + 300,
+      }));
+      return {
+        text,
+        start_ms: start,
+        end_ms: start + 1500,
+        translation: "",
+        romanization: "",
+        background,
+        opposite,
+        words: timed ? words : [],
+      };
+    };
+    (window as any).__clientTest.emit({
+      type: "lyrics",
+      uri,
+      lyrics: {
+        source: "Imported TTML",
+        synced: true,
+        instrumental: false,
+        lines: [
+          { ...line("دلم برای تو تنگ شده", 1000, false), section: "کر" },
+          { ...line("من هم دلم تنگ است", 3000, true), section: "کر" },
+          line("تنگ است", 3200, true, true),
+          line("بیا پیش من", 5000, true, false, false),
+          line("Hello there friend", 7000, true),
+        ],
+      },
+    });
+  }, track.uri);
+  const display = page.locator(".lyrics-display");
+  const lines = display.locator(".lyric-line");
+  await expect(lines).toHaveCount(5);
+  const layout = (index: number) =>
+    lines.nth(index).evaluate((line) => {
+      const box = line.getBoundingClientRect();
+      const style = getComputedStyle(line);
+      const words = [...line.querySelectorAll(".lyric-main .lyric-word")].map(
+        (word) => {
+          const rect = word.getBoundingClientRect();
+          return { left: rect.left, top: Math.round(rect.top) };
+        },
+      );
+      const text = line.querySelector(".lyric-main")!;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const ink = range.getBoundingClientRect();
+      return {
+        direction: style.direction,
+        left: ink.left - box.left - parseFloat(style.paddingLeft),
+        right: box.right - parseFloat(style.paddingRight) - ink.right,
+        order: words,
+      };
+    });
+  const rightToLeft = (order: { left: number; top: number }[]) =>
+    order.every((word, index) => {
+      const before = order[index - 1];
+      if (!before) return true;
+      return word.top === before.top
+        ? word.left < before.left
+        : word.top > before.top;
+    });
+  const lead = await layout(0);
+  expect(lead.direction).toBe("rtl");
+  expect(lead.order.length).toBe(5);
+  expect(rightToLeft(lead.order)).toBe(true);
+  expect(lead.left).toBeLessThan(2);
+  for (const index of [1, 2]) {
+    const duet = await layout(index);
+    expect(duet.direction).toBe("rtl");
+    expect(duet.order.length).toBeGreaterThan(1);
+    expect(rightToLeft(duet.order)).toBe(true);
+    expect(duet.right).toBeLessThan(2);
+  }
+  const plain = await layout(3);
+  expect(plain.direction).toBe("rtl");
+  expect(plain.right).toBeLessThan(2);
+  const english = await layout(4);
+  expect(english.direction).toBe("ltr");
+  expect(english.right).toBeLessThan(2);
+  await expect(
+    lines.nth(1).locator(".lyric-paint").first(),
+  ).toHaveCSS("--sweep-angle", "270deg");
+  const sections = display.locator(".lyric-section");
+  await expect(sections.nth(0)).toHaveCSS("direction", "rtl");
+  await expect(sections.nth(0)).toHaveCSS("text-align", "left");
+  await expect(sections.nth(1)).toHaveCSS("direction", "rtl");
+  await expect(sections.nth(1)).toHaveCSS("text-align", "right");
+  await openSettings(page, "Lyrics");
+  await page.getByRole("switch", { name: "Flip duet sides" }).click();
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await expect(display).toHaveClass(/lyrics-flip-duet/);
+  const flipped = await layout(1);
+  expect(flipped.direction).toBe("rtl");
+  expect(rightToLeft(flipped.order)).toBe(true);
+  expect(flipped.left).toBeLessThan(2);
+  const flippedLead = await layout(0);
+  expect(rightToLeft(flippedLead.order)).toBe(true);
+  expect(flippedLead.right).toBeLessThan(2);
+});
+
 test("minimal lyrics mode hides sung lines in full screen only", async ({
   page,
 }) => {

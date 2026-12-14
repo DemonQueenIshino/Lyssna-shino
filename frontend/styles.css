@@ -4022,6 +4022,53 @@ small {
   ) {
   transform-origin: right 75%;
 }
+/* Right-to-left lines keep their side; only the reading order flips, so
+   the sweep runs right to left and the words on each margin swap ends. */
+.lyric-paint:dir(rtl) {
+  --sweep-angle: 270deg;
+}
+.lyric-line .lyric-syllable.joined-start:dir(rtl) {
+  transform-origin: left 75%;
+}
+.lyric-line .lyric-syllable.joined-end:dir(rtl) {
+  transform-origin: right 75%;
+}
+.lyric-line[dir="rtl"]:not(.opposite)
+  .lyric-main
+  > .lyric-word-group:first-child
+  :is(
+    .lyric-syllable:first-child:not(.joined-start),
+    .lyric-syllable:first-child > .lyric-letter:first-child
+  ) {
+  transform-origin: center 75%;
+}
+.lyric-line[dir="rtl"]:not(.opposite)
+  .lyric-main
+  > .lyric-word-group:last-child
+  :is(
+    .lyric-syllable:last-child:not(.joined-end),
+    .lyric-syllable:last-child > .lyric-letter:last-child
+  ) {
+  transform-origin: left 75%;
+}
+.lyric-line[dir="rtl"].opposite
+  .lyric-main
+  > .lyric-word-group:last-child
+  :is(
+    .lyric-syllable:last-child:not(.joined-end),
+    .lyric-syllable:last-child > .lyric-letter:last-child
+  ) {
+  transform-origin: center 75%;
+}
+.lyric-line[dir="rtl"].opposite
+  .lyric-main
+  > .lyric-word-group:first-child
+  :is(
+    .lyric-syllable:first-child:not(.joined-start),
+    .lyric-syllable:first-child > .lyric-letter:first-child
+  ) {
+  transform-origin: right 75%;
+}
 /* Lines still springing after they end keep their layers too: dropped
    mid-spring, the text is redrawn and its words jump. The animator keeps
    them a few lines longer, as dropping them at rest still shifts the text
@@ -4229,7 +4276,7 @@ small {
       (var(--glyph-bleed) + (100% - 2 * var(--glyph-bleed)) * 0.2)
   );
   background-image: linear-gradient(
-    90deg,
+    var(--sweep-angle, 90deg),
     var(--sung-color, rgb(var(--lyric-rgb, 255 255 255) / var(--sung-alpha)))
       calc(
         var(--glyph-bleed) + (100% - 2 * var(--glyph-bleed)) * var(--sweep) +
