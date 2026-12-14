@@ -75,7 +75,7 @@ const contributor = (
   original: true,
 });
 
-interface DemoSong {
+export interface DemoSong {
   key: string;
   track: Track;
   /** Where the clip sits in the song. */
@@ -87,8 +87,7 @@ interface DemoSong {
   lines: unknown;
 }
 
-// Clips run 21.5 seconds each, so every song shows the demo for as long.
-const SONGS: DemoSong[] = [
+export const SONGS: DemoSong[] = [
   {
     key: "go",
     track: {
@@ -108,7 +107,7 @@ const SONGS: DemoSong[] = [
       duration_ms: 181_688,
       is_local: false,
     },
-    audio: { file: "go-clip.m4a", from_ms: 141_850, to_ms: 163_350 },
+    audio: { file: "go-clip.m4a", from_ms: 141_517, to_ms: 169_378 },
     motion_cover:
       "https://mvod.itunes.apple.com/itunes-assets/HLSVideo116/v4/59/37/8a/59378a47-d9fe-a39f-b206-ee03df4a9211/P635442230_Anull_video_gr240_sdr_768x768-.mp4",
     // Served with the demo so it is buffered before the demo appears.
@@ -168,6 +167,7 @@ const SONGS: DemoSong[] = [
         about_loaded: true,
         image:
           "https://i.scdn.co/image/ab6761610000e5eb97ae5ab143a169c235427534",
+        biography: "Neuro is the sister of Evil Neuro .",
         monthly_listeners: 71_456,
         verified: true,
       },
@@ -237,44 +237,60 @@ const SONGS: DemoSong[] = [
 // The website picks the song and names it in the frame's title; opened on
 // its own, the demo picks one.
 const asked = new URLSearchParams(location.search).get("song");
-const song =
-  SONGS.find((candidate) => candidate.key === asked) ??
-  SONGS[Math.floor(Math.random() * SONGS.length)];
-const track = song.track;
+const askedIndex = SONGS.findIndex((candidate) => candidate.key === asked);
+export const initialSongIndex =
+  askedIndex >= 0 ? askedIndex : Math.floor(Math.random() * SONGS.length);
+
+export function songArtists(song: DemoSong): Artist[] {
+  return song.track.artists.map((entry) => {
+    const about = entry.id ? song.about[entry.id] : undefined;
+    if (!about) return entry;
+    return {
+      ...entry,
+      about_loaded: about.about_loaded,
+      gallery_image: about.gallery_image ?? undefined,
+      header_image: about.header_image ?? undefined,
+      monthly_listeners: about.monthly_listeners ?? undefined,
+      verified: about.verified ?? undefined,
+      biography: about.biography ?? undefined,
+      ...(about.image ? { images: [{ url: about.image }] } : {}),
+    };
+  });
+}
+
+export function songLyrics(song: DemoSong): Lyrics {
+  return {
+    ...(song.lines as Partial<Lyrics>),
+    source: "lyssna",
+    ...song.lyrics,
+  } as Lyrics;
+}
+
+export function songCredits(song: DemoSong) {
+  return {
+    name: song.track.name,
+    groups: [
+      {
+        name: "Artist",
+        credits: song.track.artists.map((entry) => ({
+          name: entry.name,
+          roles: ["Main Artist"],
+          uri: entry.uri,
+        })),
+      },
+    ],
+    sources: [],
+  };
+}
 
 export const DEMO = {
-  track,
-  audio: song.audio,
-  motion_cover: song.motion_cover,
-  canvas: song.canvas,
   context: { uri: SYNCED, route: `playlist:${SYNCED.slice(17)}` },
   profile: {
     id: "demo",
     display_name: "Arashii",
     images: [{ url: demoAsset("avatar.jpg") }],
   } as Profile,
-  artists: track.artists.map((artist) => ({
-    ...artist,
-    ...song.about[artist.id!],
-  })),
-  about: song.about,
   liked_count: 0,
-  lyrics: { source: "lyssna", ...song.lyrics } as Partial<Lyrics>,
-  lyric_lines: song.lines as Partial<Lyrics>,
-  credits: {
-    name: track.name,
-    groups: [
-      {
-        name: "Artist",
-        credits: track.artists.map((artist) => ({
-          name: artist.name,
-          roles: ["Main Artist"],
-          uri: artist.uri,
-        })),
-      },
-    ],
-    sources: [],
-  },
   // The library as the video shows it, newest first: playlists, with two
   // artists among them.
   ...library(),

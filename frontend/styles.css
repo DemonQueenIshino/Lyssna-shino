@@ -5196,6 +5196,12 @@ input[type="range"] {
   pointer-events: none;
   z-index: 5;
 }
+input[type="range"]::-moz-range-track {
+  height: 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+}
 input[type="range"]::-webkit-slider-thumb {
   appearance: none;
   -webkit-appearance: none;
@@ -5205,8 +5211,20 @@ input[type="range"]::-webkit-slider-thumb {
   background: light-dark(#000, #fff);
   opacity: 0;
 }
+input[type="range"]::-moz-range-thumb {
+  border: 0;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: light-dark(#000, #fff);
+  opacity: 0;
+}
 input[type="range"]:hover::-webkit-slider-thumb,
 input[type="range"]:focus-visible::-webkit-slider-thumb {
+  opacity: 1;
+}
+input[type="range"]:hover::-moz-range-thumb,
+input[type="range"]:focus-visible::-moz-range-thumb {
   opacity: 1;
 }
 input[type="range"]:hover {
@@ -5289,7 +5307,15 @@ input[type="range"]:hover {
   height: 12px;
   box-shadow: 0 2px 4px #00000080;
 }
+:is(input.volume-range, .seek-row input[type="range"])::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  box-shadow: 0 2px 4px #00000080;
+}
 :is(input.volume-range, .seek-row input[type="range"]):active::-webkit-slider-thumb {
+  opacity: 1;
+}
+:is(input.volume-range, .seek-row input[type="range"]):active::-moz-range-thumb {
   opacity: 1;
 }
 .spin {
@@ -8451,7 +8477,18 @@ button.contributor-avatar {
   background: light-dark(#000, #fff);
   opacity: 0;
 }
+.lyrics-popout-seek input[type="range"]::-moz-range-thumb {
+  border: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: light-dark(#000, #fff);
+  opacity: 0;
+}
 .lyrics-popout-seek input[type="range"]:hover::-webkit-slider-thumb {
+  opacity: 1;
+}
+.lyrics-popout-seek input[type="range"]:hover::-moz-range-thumb {
   opacity: 1;
 }
 .album-grid.all {

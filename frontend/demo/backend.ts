@@ -2,10 +2,19 @@
 // page as the website's live demo. It plays one song's clip and answers the
 // interface the way the desktop app would.
 import { emptyState } from "../state";
-import type { Lyrics, Playback, Snapshot, Track } from "../types";
+import type { Playback, Snapshot } from "../types";
 // The lyrics and display settings the video was recorded with.
 import recorded from "./settings.json";
-import { DEMO, demoAsset } from "./data";
+import {
+  DEMO,
+  SONGS,
+  demoAsset,
+  initialSongIndex,
+  songArtists,
+  songCredits,
+  songLyrics,
+  type DemoSong,
+} from "./data";
 import { openSheet } from "./sheet";
 
 type Handler = { event: string; handler: number };
@@ -14,11 +23,17 @@ const callbacks = new Map<number, (message: unknown) => void>();
 const handlers = new Map<number, Handler>();
 let serial = 0;
 
-const track: Track = DEMO.track;
-const audio = new Audio(demoAsset(DEMO.audio.file));
+let songIndex = initialSongIndex;
+let current: DemoSong = SONGS[songIndex];
+const savedByUri = new Map<string, boolean>();
+const audio = new Audio(demoAsset(current.audio.file));
 audio.preload = "auto";
 audio.loop = false;
 audio.muted = true;
+audio.addEventListener("loadedmetadata", () => {
+  const target = clipTime();
+  if (Math.abs(audio.currentTime - target) > 0.25) audio.currentTime = target;
+});
 // The clip is mastered loud, so the slider spans a fifth of full volume.
 const gain = (percent: number) => (percent / 100) * 0.2;
 let volume = 13;
@@ -76,16 +91,15 @@ let silenced = true;
 let playing = false;
 let shuffle = false;
 let repeat = "off";
-let saved = false;
 let fullscreen = false;
 
 // The song runs on a clock of its own so the lyrics keep going while the
 // browser holds the audio back; the audio follows the clock when it can.
-let anchor = DEMO.audio.from_ms;
+let anchor = current.audio.from_ms;
 let anchoredAt = performance.now();
 
 const clamp = (ms: number) =>
-  Math.min(DEMO.audio.to_ms - 250, Math.max(DEMO.audio.from_ms, ms));
+  Math.min(current.audio.to_ms - 250, Math.max(current.audio.from_ms, ms));
 
 const now = () =>
   playing ? anchor + (performance.now() - anchoredAt) : anchor;
@@ -95,7 +109,7 @@ function rebase(ms: number) {
   anchoredAt = performance.now();
 }
 
-const clipTime = () => (now() - DEMO.audio.from_ms) / 1000;
+const clipTime = () => Math.max(0, (now() - current.audio.from_ms) / 1000);
 
 function emit(payload: unknown) {
   handlers.forEach(
@@ -107,7 +121,7 @@ function emit(payload: unknown) {
 
 function playback(): Playback {
   return {
-    item: track,
+    item: current.track,
     is_playing: playing,
     progress_ms: Math.round(now()),
     shuffle_state: shuffle,
@@ -127,21 +141,66 @@ function position(seeked = false) {
   emit({
     type: "native_position",
     seeked,
-    uri: track.uri,
+    uri: current.track.uri,
     position_ms: Math.round(now()),
     playing,
     observed_at: Date.now(),
   });
 }
 
-function report(seeked = false) {
+function report(seeked = false, changed = false) {
   emit({
     type: "playback",
     playback: playback(),
     observed_at: Date.now(),
-    changed: false,
+    changed,
   });
   position(seeked);
+}
+
+function emitSongDetails(song: DemoSong) {
+  emit({ type: "lyrics", uri: song.track.uri, lyrics: songLyrics(song) });
+  emit({ type: "canvas", uri: song.track.uri, url: song.canvas });
+  emit({
+    type: "playing_details",
+    uri: song.track.uri,
+    details: { artists: songArtists(song), queue: [] },
+  });
+  for (const artist of songArtists(song))
+    if (artist.id && song.about[artist.id])
+      emit({
+        type: "artist_about",
+        id: artist.id,
+        about: song.about[artist.id],
+      });
+  emit({
+    type: "saved_many",
+    items: { [song.track.uri]: savedByUri.get(song.track.uri) ?? false },
+  });
+}
+
+function nextSongIndex(step: 1 | -1) {
+  if (shuffle && SONGS.length > 1) {
+    const others = SONGS.map((_, index) => index).filter(
+      (index) => index !== songIndex,
+    );
+    return others[Math.floor(Math.random() * others.length)];
+  }
+  return (songIndex + step + SONGS.length) % SONGS.length;
+}
+
+function switchSong(nextIndex: number) {
+  songIndex = ((nextIndex % SONGS.length) + SONGS.length) % SONGS.length;
+  current = SONGS[songIndex];
+  anchor = current.audio.from_ms;
+  anchoredAt = performance.now();
+  playing = true;
+  audio.src = demoAsset(current.audio.file);
+  audio.load();
+  report(true, true);
+  emitSongDetails(current);
+  window.parent.postMessage({ type: "lyssna-demo", song: current.key }, "*");
+  void start(!silenced);
 }
 
 function seek(ms: number) {
@@ -208,14 +267,17 @@ function setVolume(percent: number) {
 // app reads two equal positions as a stalled player.
 setInterval(() => {
   if (!playing) return;
-  if (now() >= DEMO.audio.to_ms - 120) {
-    // The clip is one stretch of the song, played round like the video was.
-    seek(DEMO.audio.from_ms);
-    void start(!silenced);
+  if (now() >= current.audio.to_ms - 120) {
+    if (repeat === "track") {
+      seek(current.audio.from_ms);
+      void start(!silenced);
+    } else {
+      switchSong(nextSongIndex(1));
+    }
     return;
   }
   if (!audio.paused && !audio.seeking && audio.readyState >= 2) {
-    const heard = DEMO.audio.from_ms + audio.currentTime * 1000;
+    const heard = current.audio.from_ms + audio.currentTime * 1000;
     if (Math.abs(heard - now()) > 250) rebase(heard);
   }
   position();
@@ -237,18 +299,20 @@ function player(request: {
     case "pause":
       return setPlaying(false);
     case "seek":
-      return seek(request.positionMs ?? DEMO.audio.from_ms);
+      return seek(request.positionMs ?? current.audio.from_ms);
     case "volume":
       return setVolume(request.volume ?? 0);
     case "previous":
+      return switchSong(nextSongIndex(-1));
     case "next":
     case "skip_to":
-      return seek(DEMO.audio.from_ms);
+      return switchSong(nextSongIndex(1));
     case "shuffle":
       shuffle = !!request.enabled;
       return report();
     case "repeat":
-      repeat = request.repeat ?? "off";
+      // Toggle straight to single-track repeat so one click repeats the song.
+      repeat = request.repeat === "off" ? "off" : "track";
       return report();
   }
 }
@@ -278,16 +342,16 @@ function snapshot(): Snapshot {
     provider_builtin: true,
     provider_kind: "spicy",
     can_follow: true,
-    canvas_url: DEMO.canvas,
+    canvas_url: current.canvas,
     // Both services signed in, so the top bar shows its service switch.
     connected_providers: [
       { id: "spotify", state: "connected", profile: DEMO.profile },
       { id: "youtube_music", state: "connected", profile: DEMO.profile },
     ],
     preferred_provider: "spotify",
-    lyrics: { ...DEMO.lyric_lines, ...DEMO.lyrics } as Lyrics,
-    lyrics_uri: track.uri,
-    details: { artists: DEMO.artists, queue: [] },
+    lyrics: songLyrics(current),
+    lyrics_uri: current.track.uri,
+    details: { artists: songArtists(current), queue: [] },
     playback: playback(),
     observed_at: Date.now(),
   } as Snapshot;
@@ -319,28 +383,37 @@ async function invoke(command: string, args: any = {}) {
       return;
     case "bootstrap":
       setTimeout(() => {
-        emit({ type: "canvas", uri: track.uri, url: DEMO.canvas });
-        for (const artist of DEMO.artists)
-          if (artist.id && DEMO.about[artist.id])
-            emit({
-              type: "artist_about",
-              id: artist.id,
-              about: DEMO.about[artist.id],
-            });
-        emit({ type: "saved_many", items: { [track.uri]: saved } });
+        for (const song of SONGS) {
+          emit({ type: "canvas", uri: song.track.uri, url: song.canvas });
+          for (const artist of songArtists(song))
+            if (artist.id && song.about[artist.id])
+              emit({
+                type: "artist_about",
+                id: artist.id,
+                about: song.about[artist.id],
+              });
+        }
+        emit({
+          type: "saved_many",
+          items: { [current.track.uri]: savedByUri.get(current.track.uri) ?? false },
+        });
       }, 0);
       return snapshot();
     case "player":
       return player(args.request ?? {});
     case "save_track":
-    case "set_saved":
-      saved = !saved;
-      emit({ type: "saved", uri: track.uri, saved });
-      return saved;
+    case "set_saved": {
+      const next = !(savedByUri.get(current.track.uri) ?? false);
+      savedByUri.set(current.track.uri, next);
+      emit({ type: "saved", uri: current.track.uri, saved: next });
+      return next;
+    }
     case "saved_status":
-      return { [track.uri]: saved };
+      return {
+        [current.track.uri]: savedByUri.get(current.track.uri) ?? false,
+      };
     case "track_credits":
-      return DEMO.credits;
+      return songCredits(current);
     case "audio_spectrum":
       return spectrum();
     case "audio_levels": {
@@ -361,9 +434,9 @@ async function invoke(command: string, args: any = {}) {
     case "liked_songs_count":
       return DEMO.liked_count;
     case "motion_cover":
-      return DEMO.motion_cover ? { avc: DEMO.motion_cover } : null;
+      return current.motion_cover ? { avc: current.motion_cover } : null;
     case "list_duration":
-      return [1, track.duration_ms];
+      return [SONGS.length, current.track.duration_ms];
   }
   return null;
 }
