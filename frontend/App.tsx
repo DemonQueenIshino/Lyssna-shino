@@ -8022,6 +8022,10 @@ function SeekRow({
             } as CSSProperties
           }
           onChange={(event) => {
+            // Chromium fires change on mouseup, after the release has
+            // seeked and the bar has gone back to song time; seeking to
+            // that would undo the click.
+            if (event.nativeEvent.type === "change") return;
             const value = Number(event.target.value);
             if (dragging.current) {
               pendingSeek.current = value;

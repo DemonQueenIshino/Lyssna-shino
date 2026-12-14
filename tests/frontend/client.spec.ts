@@ -4594,6 +4594,48 @@ test("a line-synced line fills top to bottom as it is sung", async ({
     .toBe("-20.00%");
 });
 
+test("a click on the playing song's seek bar seeks only to where it was clicked", async ({
+  page,
+}) => {
+  await startClient(page);
+  await playLyricTrack(page, true);
+  // The player reports the song moving on, so the bar leaves the clicked
+  // point as soon as the click lets go.
+  await page.evaluate(() => {
+    const host = (window as any).__clientTest;
+    const started = Date.now();
+    setInterval(
+      () =>
+        host.emit({
+          type: "native_position",
+          uri: "spotify:track:0123456789abcdefghijkl",
+          position_ms: 3000 + Date.now() - started,
+          playing: true,
+          observed_at: Date.now(),
+          seeked: false,
+        }),
+      100,
+    );
+  });
+  const bar = page.getByLabel("Seek position");
+  const box = (await bar.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.4, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(150);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  const seeks = await page.evaluate(() =>
+    (window as any).__clientTest.commands
+      .filter(
+        (call: any) =>
+          call.command === "player" && call.args.request.command === "seek",
+      )
+      .map((call: any) => call.args.request.positionMs),
+  );
+  expect(seeks).toHaveLength(1);
+  expect(seeks[0]).toBeGreaterThan(60_000);
+});
+
 test("seek drag released outside slider resumes the audio clock", async ({
   page,
 }) => {

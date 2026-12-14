@@ -298,7 +298,11 @@ function PopoutSeek({
             "--range": `${(shown / Math.max(1, duration)) * 100}%`,
           } as CSSProperties
         }
-        onChange={(event) => setSeeking(Number(event.target.value))}
+        onChange={(event) => {
+          // Chromium's change on mouseup carries song time, not the click.
+          if (event.nativeEvent.type !== "change")
+            setSeeking(Number(event.target.value));
+        }}
         onPointerUp={commit}
         onKeyUp={commit}
         onBlur={commit}

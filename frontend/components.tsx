@@ -2669,6 +2669,8 @@ function SongLyricsPage({
           max={track.duration_ms || 1}
           value={Math.min(seekBar, track.duration_ms || 1)}
           onChange={(event) => {
+            // Chromium's change on mouseup carries song time, not the click.
+            if (event.nativeEvent.type === "change") return;
             const value = Number(event.target.value);
             if (seekDragging.current) {
               pendingSeek.current = value;
