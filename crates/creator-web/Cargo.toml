@@ -1,0 +1,16 @@
+[package]
+name = "creator-web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The TTML Creator's lyric parsing and audio maths from the desktop app, compiled to WebAssembly for lyssna.org."
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wasm-bindgen = "=0.2.129"
+anyhow = "1"
+roxmltree = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -17,7 +17,7 @@ name = "lyssna-release"
 path = "src/bin/lyssna-release.rs"
 
 [workspace]
-members = ["vendor/librespot-core", "vendor/librespot-playback", "vendor/librespot-connect", "crates/lyric-engine", "crates/lyric-romanize"]
+members = ["vendor/librespot-core", "vendor/librespot-playback", "vendor/librespot-connect", "crates/lyric-engine", "crates/lyric-romanize", "crates/creator-web"]
 default-members = ["."]
 
 [features]
@@ -146,3 +146,7 @@ inherits = "release"
 lto = true
 codegen-units = 1
 opt-level = "s"
+
+# The spectrogram runs per tile while scrolling, so it is built for speed.
+[profile.wasm.package.creator-web]
+opt-level = 3
