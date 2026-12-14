@@ -3,7 +3,6 @@
 // interface the way the desktop app would.
 import { emptyState } from "../state";
 import type { Lyrics, Playback, Snapshot, Track } from "../types";
-import goLyrics from "./go-lyrics.json";
 // The lyrics and display settings the video was recorded with.
 import recorded from "./settings.json";
 import { DEMO, demoAsset } from "./data";
@@ -286,7 +285,7 @@ function snapshot(): Snapshot {
       { id: "youtube_music", state: "connected", profile: DEMO.profile },
     ],
     preferred_provider: "spotify",
-    lyrics: { ...(goLyrics as unknown as Lyrics), ...DEMO.lyrics },
+    lyrics: { ...DEMO.lyric_lines, ...DEMO.lyrics } as Lyrics,
     lyrics_uri: track.uri,
     details: { artists: DEMO.artists, queue: [] },
     playback: playback(),
@@ -362,7 +361,7 @@ async function invoke(command: string, args: any = {}) {
     case "liked_songs_count":
       return DEMO.liked_count;
     case "motion_cover":
-      return { avc: DEMO.motion_cover };
+      return DEMO.motion_cover ? { avc: DEMO.motion_cover } : null;
     case "list_duration":
       return [1, track.duration_ms];
   }

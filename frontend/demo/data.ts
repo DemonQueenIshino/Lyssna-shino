@@ -1,4 +1,7 @@
 import { DJ_ID, DJ_PLAYLIST } from "../library-order";
+import blazingLyrics from "./blazing-lyrics.json";
+import goLyrics from "./go-lyrics.json";
+import neverLyrics from "./never-lyrics.json";
 import type {
   Artist,
   ArtistAbout,
@@ -26,6 +29,10 @@ export const demoAsset = (name: string) =>
 const cover = (name: string) => [{ url: demoAsset(name), width: 64 }];
 const KID_LAROI = "2tIP7SsRs7vjIcLrU85W8J";
 const JUICE_WRLD = "4MCBfE4596Uoi2O4DtmEMz";
+const NEURO = "7qFU02MvlE8O38L6ykvG3e";
+const EVIL = "3SixZhoZPawYUPyqZSdyrh";
+const HOYO_MIX = "2YvlK6lKiKVjXxsjvNbnqg";
+const CHRISSY = "2zmjYl582zO64LcLQtOEuv";
 const SYNCED = "spotify:playlist:demosyncedsongs000000";
 
 const playlist = (id: string, name: string, image: string): Playlist => ({
@@ -36,68 +43,209 @@ const playlist = (id: string, name: string, image: string): Playlist => ({
   collaborative: false,
 });
 
-const track: Track = {
-  id: "4lH5L59hPQGr05aJyb2Q2E",
-  uri: "spotify:track:4lH5L59hPQGr05aJyb2Q2E",
-  name: "GO (feat. Juice WRLD)",
-  explicit: true,
-  artists: [
-    {
-      id: KID_LAROI,
-      uri: `spotify:artist:${KID_LAROI}`,
-      name: "The Kid LAROI",
-    },
-    { id: JUICE_WRLD, uri: `spotify:artist:${JUICE_WRLD}`, name: "Juice WRLD" },
-  ],
-  album: {
-    name: "F*CK LOVE 3+: OVER YOU",
-    release_date: "2021-07-27",
-    images: [
-      {
-        url: "https://i.scdn.co/image/ab67616d0000b273b4d59e6fa7e5e7cbc57ac33a",
-        width: 640,
-      },
-      {
-        url: "https://i.scdn.co/image/ab67616d00001e02b4d59e6fa7e5e7cbc57ac33a",
-        width: 300,
-      },
-      {
-        url: "https://i.scdn.co/image/ab67616d00004851b4d59e6fa7e5e7cbc57ac33a",
-        width: 64,
-      },
-    ],
-  },
-  duration_ms: 181_688,
-  is_local: false,
-};
+const artist = (id: string, name: string) => ({
+  id,
+  uri: `spotify:artist:${id}`,
+  name,
+});
 
-const about: Record<string, ArtistAbout> = {
-  [KID_LAROI]: {
-    about_loaded: true,
-    gallery_image:
-      "https://i.scdn.co/image/ab6761670000ecd4f6ef7254df5b60b41523be64",
-    image: "https://i.scdn.co/image/ab6761610000e5eb1cea74b0fa7d098d5e80cd87",
-    monthly_listeners: 37_478_338,
-    verified: true,
+const albumArt = (hash: string) =>
+  (
+    [
+      ["ab67616d0000b273", 640],
+      ["ab67616d00001e02", 300],
+      ["ab67616d00004851", 64],
+    ] as const
+  ).map(([size, width]) => ({
+    url: `https://i.scdn.co/image/${size}${hash}`,
+    width,
+  }));
+
+const contributor = (
+  user_id: string,
+  username: string,
+  avatar_url: string,
+) => ({
+  user_id,
+  username,
+  avatar_url,
+  share: 100,
+  text_share: 100,
+  timing_share: 100,
+  original: true,
+});
+
+interface DemoSong {
+  key: string;
+  track: Track;
+  /** Where the clip sits in the song. */
+  audio: { file: string; from_ms: number; to_ms: number };
+  motion_cover?: string;
+  canvas?: string;
+  about: Record<string, ArtistAbout>;
+  lyrics: Partial<Lyrics>;
+  lines: unknown;
+}
+
+// Clips run 21.5 seconds each, so every song shows the demo for as long.
+const SONGS: DemoSong[] = [
+  {
+    key: "go",
+    track: {
+      id: "4lH5L59hPQGr05aJyb2Q2E",
+      uri: "spotify:track:4lH5L59hPQGr05aJyb2Q2E",
+      name: "GO (feat. Juice WRLD)",
+      explicit: true,
+      artists: [
+        artist(KID_LAROI, "The Kid LAROI"),
+        artist(JUICE_WRLD, "Juice WRLD"),
+      ],
+      album: {
+        name: "F*CK LOVE 3+: OVER YOU",
+        release_date: "2021-07-27",
+        images: albumArt("b4d59e6fa7e5e7cbc57ac33a"),
+      },
+      duration_ms: 181_688,
+      is_local: false,
+    },
+    audio: { file: "go-clip.m4a", from_ms: 141_850, to_ms: 163_350 },
+    motion_cover:
+      "https://mvod.itunes.apple.com/itunes-assets/HLSVideo116/v4/59/37/8a/59378a47-d9fe-a39f-b206-ee03df4a9211/P635442230_Anull_video_gr240_sdr_768x768-.mp4",
+    // Served with the demo so it is buffered before the demo appears.
+    canvas: demoAsset("go-canvas.mp4"),
+    about: {
+      [KID_LAROI]: {
+        about_loaded: true,
+        gallery_image:
+          "https://i.scdn.co/image/ab6761670000ecd4f6ef7254df5b60b41523be64",
+        image:
+          "https://i.scdn.co/image/ab6761610000e5eb1cea74b0fa7d098d5e80cd87",
+        monthly_listeners: 37_478_338,
+        verified: true,
+      },
+      [JUICE_WRLD]: {
+        about_loaded: true,
+        gallery_image:
+          "https://i.scdn.co/image/ab6772690000c46ca743ee78dc221060416dd7fa",
+        image:
+          "https://i.scdn.co/image/ab6761610000e5eb23a60030944f7853c21565ef",
+        monthly_listeners: 29_760_560,
+        verified: true,
+      },
+    },
+    lyrics: {
+      song_id: "01a1f306-f3b9-77ea-908d-36d8dc4179bb",
+      credits: [
+        contributor(
+          "01a1edc4-60e5-7ba1-95c7-561b44aededc",
+          "Arashii",
+          "https://cdn.discordapp.com/avatars/622852916092469278/a_392101793a996172ff826e7dd3556cbb.gif?size=256",
+        ),
+      ],
+    },
+    lines: goLyrics,
   },
-  [JUICE_WRLD]: {
-    about_loaded: true,
-    gallery_image:
-      "https://i.scdn.co/image/ab6772690000c46ca743ee78dc221060416dd7fa",
-    image: "https://i.scdn.co/image/ab6761610000e5eb23a60030944f7853c21565ef",
-    monthly_listeners: 29_760_560,
-    verified: true,
+  {
+    key: "never",
+    track: {
+      id: "1wOiCUGAi2W2CMNYjleoKl",
+      uri: "spotify:track:1wOiCUGAi2W2CMNYjleoKl",
+      name: "NEVER",
+      explicit: false,
+      artists: [artist(NEURO, "Neuro-sama"), artist(EVIL, "Evil Neuro")],
+      album: {
+        name: "NEVER",
+        release_date: "2025-09-01",
+        images: albumArt("0a2c96d0da552d380e93b771"),
+      },
+      duration_ms: 230_000,
+      is_local: false,
+    },
+    audio: { file: "never-clip.m4a", from_ms: 170_433, to_ms: 191_933 },
+    about: {
+      [NEURO]: {
+        about_loaded: true,
+        image:
+          "https://i.scdn.co/image/ab6761610000e5eb97ae5ab143a169c235427534",
+        monthly_listeners: 71_456,
+        verified: true,
+      },
+      [EVIL]: {
+        about_loaded: true,
+        image:
+          "https://i.scdn.co/image/ab6761610000e5ebd3f53a9337b280e1381f1ded",
+        monthly_listeners: 45_018,
+        verified: false,
+      },
+    },
+    lyrics: {
+      song_id: "01a1f2ae-ae03-795b-8a95-ad1306408470",
+      credits: [
+        contributor(
+          "01a1f1aa-7f99-7e2b-a0f4-4dafbf6a43ca",
+          "iPixelGalaxy",
+          "https://api.lyssna.org/v1/images/01a1f1ab-f739-70fb-a5bf-e03d59d99741.jpg",
+        ),
+      ],
+    },
+    lines: neverLyrics,
   },
-};
+  {
+    key: "blazing-heart",
+    track: {
+      id: "27IbWBle43yep3iX0Tslx2",
+      uri: "spotify:track:27IbWBle43yep3iX0Tslx2",
+      name: "Blazing Heart - English Version",
+      explicit: false,
+      artists: [
+        artist(HOYO_MIX, "HOYO-MiX"),
+        artist(CHRISSY, "Chrissy Costanza"),
+      ],
+      album: {
+        name: "Genshin Impact - Blazing Heart (Mavuika's Character Trailer Song)",
+        release_date: "2025-01-01",
+        images: albumArt("ca06ad5fb2f892ad2b8f1444"),
+      },
+      duration_ms: 177_976,
+      is_local: false,
+    },
+    audio: { file: "blazing-clip.m4a", from_ms: 61_850, to_ms: 83_350 },
+    about: {
+      [HOYO_MIX]: {
+        about_loaded: true,
+        image:
+          "https://i.scdn.co/image/ab6761610000e5eb9e83221b244b3ec23d8faa58",
+        monthly_listeners: 2_550_889,
+        verified: false,
+      },
+    },
+    lyrics: {
+      song_id: "01a205f8-7f4e-7dbc-b9e5-3826efbb8a60",
+      credits: [
+        contributor(
+          "01a1f247-cc2c-71f2-8c07-0a4bd60c67f9",
+          "Arimodu",
+          "https://cdn.discordapp.com/avatars/262189647340240898/327947351fc418d60827311e625ab921.png?size=256",
+        ),
+      ],
+    },
+    lines: blazingLyrics,
+  },
+];
+
+// The website picks the song and names it in the frame's title; opened on
+// its own, the demo picks one.
+const asked = new URLSearchParams(location.search).get("song");
+const song =
+  SONGS.find((candidate) => candidate.key === asked) ??
+  SONGS[Math.floor(Math.random() * SONGS.length)];
+const track = song.track;
 
 export const DEMO = {
   track,
-  // The clip runs from 2:21.5 to 2:49.4 of the song.
-  audio: { file: "go-clip.m4a", from_ms: 141_517, to_ms: 169_378 },
-  motion_cover:
-    "https://mvod.itunes.apple.com/itunes-assets/HLSVideo116/v4/59/37/8a/59378a47-d9fe-a39f-b206-ee03df4a9211/P635442230_Anull_video_gr240_sdr_768x768-.mp4",
-  // Served with the demo so it is buffered before the demo appears.
-  canvas: demoAsset("go-canvas.mp4"),
+  audio: song.audio,
+  motion_cover: song.motion_cover,
+  canvas: song.canvas,
   context: { uri: SYNCED, route: `playlist:${SYNCED.slice(17)}` },
   profile: {
     id: "demo",
@@ -106,43 +254,22 @@ export const DEMO = {
   } as Profile,
   artists: track.artists.map((artist) => ({
     ...artist,
-    ...about[artist.id!],
+    ...song.about[artist.id!],
   })),
-  about,
+  about: song.about,
   liked_count: 0,
-  lyrics: {
-    source: "lyssna",
-    song_id: "01a1f306-f3b9-77ea-908d-36d8dc4179bb",
-    credits: [
-      {
-        user_id: "01a1edc4-60e5-7ba1-95c7-561b44aededc",
-        username: "Arashii",
-        avatar_url:
-          "https://cdn.discordapp.com/avatars/622852916092469278/a_392101793a996172ff826e7dd3556cbb.gif?size=256",
-        share: 100,
-        text_share: 100,
-        timing_share: 100,
-        original: true,
-      },
-    ],
-  } as Partial<Lyrics>,
+  lyrics: { source: "lyssna", ...song.lyrics } as Partial<Lyrics>,
+  lyric_lines: song.lines as Partial<Lyrics>,
   credits: {
     name: track.name,
     groups: [
       {
         name: "Artist",
-        credits: [
-          {
-            name: "The Kid LAROI",
-            roles: ["Main Artist"],
-            uri: `spotify:artist:${KID_LAROI}`,
-          },
-          {
-            name: "Juice WRLD",
-            roles: ["Main Artist"],
-            uri: `spotify:artist:${JUICE_WRLD}`,
-          },
-        ],
+        credits: track.artists.map((artist) => ({
+          name: artist.name,
+          roles: ["Main Artist"],
+          uri: artist.uri,
+        })),
       },
     ],
     sources: [],
