@@ -1,6 +1,7 @@
 import { memo, type CSSProperties } from "react";
 import { isEmphasis, type AnimatedWord } from "./lyric-motion";
 import { wordVoiceRgb } from "./voice-colors";
+import { joinsLetters } from "./text-direction";
 
 /** Shared static text; LyricAnimator drives its syllables and held letters. */
 export const LyricWord = memo(function LyricWord({
@@ -16,14 +17,17 @@ export const LyricWord = memo(function LyricWord({
   voiceRgbs?: readonly string[];
 }) {
   const whitespace = words[0]?.text.match(/^\s+/u)?.[0] ?? "";
+  // Cursive letters only join inside one run of text, so the whole word
+  // moves as one box while each syllable still paints its own fill.
+  const cursive = words.some((word) => joinsLetters(word.text));
   return (
     <span className="lyric-word-group">
       {whitespace}
-      <span className="lyric-word">
+      <span className="lyric-word" data-joined-script={cursive || undefined}>
         {words.map((word, part) => {
           const text =
             part === 0 ? word.text.slice(whitespace.length) : word.text;
-          const emphasis = isEmphasis(word, text);
+          const emphasis = !cursive && isEmphasis(word, text);
           // Split syllables scale away from their joints so no seam opens.
           const at = offset + part;
           const joined =

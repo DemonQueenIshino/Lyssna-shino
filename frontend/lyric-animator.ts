@@ -158,7 +158,9 @@ export class LyricAnimator {
     const element = this.line(index);
     element?.removeAttribute("data-settling");
     element
-      ?.querySelectorAll<HTMLElement>(".lyric-syllable, .lyric-letter")
+      ?.querySelectorAll<HTMLElement>(
+        ".lyric-syllable, .lyric-letter, .lyric-word[data-joined-script]",
+      )
       .forEach((node) => node.style.removeProperty("--glow"));
     this.layered.delete(index);
   }
@@ -181,10 +183,39 @@ export class LyricAnimator {
     // across floating pieces); otherwise they match the line's words.
     const timed = nodes[0].dataset.start !== undefined;
     if (!timed && nodes.length !== words.length) return undefined;
-    return Array.from(nodes, (node, part) => {
+    const times = Array.from(nodes, (node, part) =>
+      timed
+        ? [Number(node.dataset.start), Number(node.dataset.end)]
+        : [words[part].start_ms, words[part].end_ms],
+    );
+    const joinedWords = new Map<HTMLElement, [number, number]>();
+    nodes.forEach((node, part) => {
+      const word = node.parentElement;
+      if (!word?.hasAttribute("data-joined-script")) return;
+      const [start, end] = times[part];
+      const span = joinedWords.get(word);
+      joinedWords.set(
+        word,
+        span ? [Math.min(span[0], start), Math.max(span[1], end)] : [start, end],
+      );
+    });
+    // Joined syllables are inline, so their word's box carries the motion.
+    const wordMotion = Array.from(joinedWords, ([element, [start, end]]) => ({
+      pieces: [{ element, written: new Map<string, string>() }],
+      motion: new engine.Syllable(
+        start,
+        end,
+        false,
+        0,
+        0,
+        0,
+        element.closest(".lyric-romanization") ? 0.35 : 1,
+        this.simple,
+      ),
+    }));
+    const syllables = Array.from(nodes, (node, part) => {
       const emphasis = node.classList.contains("emphasis");
-      const start = timed ? Number(node.dataset.start) : words[part].start_ms,
-        end = timed ? Number(node.dataset.end) : words[part].end_ms;
+      const [start, end] = times[part];
       const letters = emphasis
         ? Array.from(node.querySelectorAll<HTMLElement>(".lyric-letter"))
         : [];
@@ -207,6 +238,7 @@ export class LyricAnimator {
         ),
       };
     });
+    return [...wordMotion, ...syllables];
   }
   private step(seconds: number): boolean {
     const time = this.time,

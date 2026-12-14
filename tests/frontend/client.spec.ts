@@ -14843,6 +14843,76 @@ test("Persian duet lines read right to left on both sides", async ({
   expect(flippedLead.right).toBeLessThan(2);
 });
 
+test("a Persian word split into syllables keeps its letters joined", async ({
+  page,
+}) => {
+  await startClient(page);
+  await page.getByTitle("Lyrics", { exact: true }).click();
+  await page.evaluate((uri) => {
+    const pieces = ["دل", "تنگ", "م", " برای", " تو"];
+    (window as any).__clientTest.emit({
+      type: "lyrics",
+      uri,
+      lyrics: {
+        source: "Imported TTML",
+        synced: true,
+        instrumental: false,
+        lines: [
+          {
+            text: pieces.join(""),
+            start_ms: 1000,
+            end_ms: 4000,
+            translation: "",
+            romanization: "",
+            background: false,
+            opposite: false,
+            words: pieces.map((text, index) => ({
+              text,
+              start_ms: 1000 + index * 400,
+              end_ms: 1400 + index * 400,
+            })),
+          },
+        ],
+      },
+    });
+  }, track.uri);
+  const word = page.locator(".lyric-line .lyric-word").first();
+  await expect(word).toHaveAttribute("data-joined-script", "true");
+  await expect(word.locator(".lyric-syllable")).toHaveCount(3);
+  await expect(word.locator(".lyric-syllable").first()).toHaveCSS(
+    "display",
+    "inline",
+  );
+  // Joined letters take their narrower connected forms.
+  const widths = await word.evaluate((element) => {
+    const probe = document.createElement("span");
+    probe.style.cssText = "position:absolute;white-space:pre";
+    const whole = probe.cloneNode() as HTMLElement;
+    whole.textContent = "دلتنگم";
+    const split = probe.cloneNode() as HTMLElement;
+    for (const text of ["دل", "تنگ", "م"]) {
+      const box = document.createElement("span");
+      box.style.display = "inline-block";
+      box.textContent = text;
+      split.append(box);
+    }
+    element.append(whole, split);
+    const result = {
+      word: [...element.querySelectorAll(".lyric-syllable")].reduce(
+        (sum, syllable) => sum + syllable.getBoundingClientRect().width,
+        0,
+      ),
+      whole: whole.getBoundingClientRect().width,
+      split: split.getBoundingClientRect().width,
+    };
+    whole.remove();
+    split.remove();
+    return result;
+  });
+  expect(widths.split).toBeGreaterThan(widths.whole + 1);
+  expect(Math.abs(widths.word - widths.whole)).toBeLessThan(1);
+});
+
 test("minimal lyrics mode hides sung lines in full screen only", async ({
   page,
 }) => {

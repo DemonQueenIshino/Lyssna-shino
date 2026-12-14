@@ -3984,6 +3984,34 @@ small {
 .lyric-syllable.joined-end {
   transform-origin: left 75%;
 }
+/* Cursive letters join only within one run of inline text, so syllables of
+   an Arabic-script word stay inline and the word box moves instead. */
+.lyric-word[data-joined-script] > .lyric-syllable {
+  display: inline;
+}
+.lyric-word[data-joined-script] {
+  transform-origin: center 75%;
+}
+.lyric-line:not(.opposite, [dir="rtl"])
+  .lyric-main
+  > .lyric-word-group:first-child
+  > .lyric-word[data-joined-script],
+.lyric-line[dir="rtl"]:not(.opposite)
+  .lyric-main
+  > .lyric-word-group:last-child
+  > .lyric-word[data-joined-script] {
+  transform-origin: left 75%;
+}
+.lyric-line.opposite:not([dir="rtl"])
+  .lyric-main
+  > .lyric-word-group:last-child
+  > .lyric-word[data-joined-script],
+.lyric-line[dir="rtl"].opposite
+  .lyric-main
+  > .lyric-word-group:first-child
+  > .lyric-word[data-joined-script] {
+  transform-origin: right 75%;
+}
 /* Lyssna and Custom presets: split syllables keep full size while more of
    the line follows, so no gaps open; the line's final syllable and Space
    Gravity keep their scale. Lyssna (legacy) scales every piece. */
