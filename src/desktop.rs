@@ -3285,16 +3285,37 @@ impl Desktop {
                             if !pump.coordinator.lock().is_ok_and(|c| {
                                 c.accepts_event(crate::providers::ProviderId::Spotify)
                             }) {
+                                if seeked {
+                                    native::diagnostic(&format!(
+                                        "seek to {position_ms}ms not shown: another provider is active"
+                                    ));
+                                }
                                 continue;
                             }
                             let id = pump.native_id.lock().ok().and_then(|value| value.clone());
-                            if snapshot.playback.apply_native_position(
+                            let shown = snapshot.playback.apply_native_position(
                                 id.as_deref(),
                                 &native::device_name(),
                                 &uri,
                                 position_ms,
                                 playing,
-                            ) {
+                            );
+                            if seeked {
+                                let playback = &snapshot.playback;
+                                native::diagnostic(&format!(
+                                    "seek to {position_ms}ms {}: player {}, song {}, device {:?} {:?}, this computer {:?}",
+                                    if shown { "shown" } else { "not shown" },
+                                    uri,
+                                    playback
+                                        .item
+                                        .as_ref()
+                                        .map_or("none", |track| track.uri.as_str()),
+                                    playback.device.id,
+                                    playback.device.name,
+                                    id,
+                                ));
+                            }
+                            if shown {
                                 if playing == Some(true)
                                     && let Ok(mut pending) = pump.pending_track.lock()
                                 {
