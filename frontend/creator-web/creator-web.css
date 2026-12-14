@@ -116,7 +116,6 @@
 .library-resizer,
 .player-song button[title="Save to Liked Songs"],
 .ttml-isrc-match,
-.ttml-sources,
 .ttml-creator button[hidden],
 .player-extras > :not(.creator-extras-slot, .volume-button, .volume-range) {
   display: none !important;
@@ -126,4 +125,63 @@ body .application {
 }
 body .workspace {
   padding-top: 8px;
+}
+
+.creator-sign-in {
+  position: fixed;
+  inset: 0;
+  width: min(480px, calc(100vw - 32px));
+  height: min(720px, calc(100dvh - 48px));
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 16px;
+  background: #070709;
+  box-shadow: 0 24px 80px rgb(0 0 0 / 60%);
+}
+
+.creator-sign-in::backdrop {
+  background: rgb(0 0 0 / 62%);
+}
+
+.creator-sign-in iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  color-scheme: dark;
+}
+
+.creator-sign-in.checking iframe {
+  visibility: hidden;
+}
+
+.creator-sign-in-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 8%);
+  color: #fff;
+  cursor: pointer;
+}
+
+.creator-sign-in-close:hover {
+  background: rgb(255 255 255 / 16%);
+}
+
+.creator-sign-in-close svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
 }

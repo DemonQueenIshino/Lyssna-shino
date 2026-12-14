@@ -2,6 +2,7 @@
 // lyssna.org. The visitor brings the song file; it is decoded here and its
 // waveform, spectrogram, clips and tempo come from the desktop's own Rust,
 // built to WebAssembly (crates/creator-web).
+import { GENIUS_SIGN_IN } from "../genius";
 import { emptyState } from "../state";
 import type { Playback, Profile, Snapshot, Track } from "../types";
 import { engine } from "./engine";
@@ -13,6 +14,10 @@ const handlers = new Map<number, Handler>();
 let serial = 0;
 
 const SAMPLE_RATE = 44_100;
+export const API = "https://api.lyssna.org";
+// lyssna.org's publishable key, the one the rest of the site sends.
+export const KEY = "lk_pub_4lmUaCeszGYCb0esYzBWeAOtJfSbKsPZ";
+const GENIUS_NOT_FOUND = "Genius has no lyrics for this song";
 const NOT_HERE =
   "This needs the Lyssna app. On the website, export the .ttml file instead.";
 
@@ -36,7 +41,8 @@ let clipLevel: GainNode | undefined;
 let playEpoch = 0;
 let endTimer = 0;
 
-const gain = (percent: number) => (Math.max(0, Math.min(100, percent)) / 100) ** 2;
+const gain = (percent: number) =>
+  (Math.max(0, Math.min(100, percent)) / 100) ** 2;
 
 function emit(payload: unknown) {
   handlers.forEach(
@@ -140,6 +146,64 @@ export async function prepare(file: File) {
   position = 0;
 }
 
+/** Lyssna's API as the visitor signed in on lyssna.org, by its session cookie. */
+async function lyssna(path: string, body?: unknown) {
+  let response: Response;
+  try {
+    response = await fetch(API + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: {
+        "Lyssna-Key": KEY,
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: "include",
+    });
+  } catch {
+    throw new Error("Cannot reach Lyssna");
+  }
+  if (response.ok) return response.json().catch(() => null);
+  const failure = await response.json().catch(() => null);
+  return { failed: response.status, failure };
+}
+
+/** Same messages as the desktop's Genius calls. */
+async function genius(path: string, body?: unknown) {
+  const answer = await lyssna(path, body);
+  if (!answer?.failed) return answer;
+  const { failed, failure } = answer;
+  const later = (busy: string) => `${busy}. Try again in a moment`;
+  if (failed === 404) throw new Error(GENIUS_NOT_FOUND);
+  if (failed === 429) throw new Error(later("Too many Genius requests"));
+  if (failed === 503) throw new Error(later("Genius is busy"));
+  if (failed === 502)
+    throw new Error("Genius could not be reached. Try again later");
+  if (failed === 401 && failure?.error !== "invalid_key")
+    throw new Error(GENIUS_SIGN_IN);
+  throw new Error(failure?.message ?? `Lyssna answered ${failed}`);
+}
+
+function songQuery(asked?: Track) {
+  const song = asked ?? track;
+  if (!song?.name) throw new Error("Genius needs the song's title");
+  return { title: song.name, artist: song.artists[0]?.name ?? "" };
+}
+
+async function account() {
+  const me = await lyssna("/v1/me");
+  if (me?.failed) return null;
+  return {
+    id: me.user.id,
+    username: me.user.username,
+    role: me.user.role,
+    reputation: me.user.reputation,
+    tier_name: me.tier?.name ?? "",
+    tier: me.tier?.level ?? 0,
+    email_verified: me.user.email_verified,
+    avatar_url: me.user.avatar_url ?? null,
+  };
+}
+
 function audioContext() {
   context ??= new AudioContext({ sampleRate: SAMPLE_RATE });
   void context.resume().catch(() => undefined);
@@ -197,7 +261,11 @@ async function creatorPlay(args: {
     );
 }
 
-async function playClip(args: { audioId?: number; fromMs: number; toMs: number }) {
+async function playClip(args: {
+  audioId?: number;
+  fromMs: number;
+  toMs: number;
+}) {
   stop();
   const epoch = playEpoch;
   const file = fileFor(args.audioId);
@@ -222,7 +290,11 @@ async function playClip(args: { audioId?: number; fromMs: number; toMs: number }
   clip.start();
 }
 
-function player(request: { command: string; positionMs?: number; volume?: number }) {
+function player(request: {
+  command: string;
+  positionMs?: number;
+  volume?: number;
+}) {
   switch (request.command) {
     case "play":
       position = now();
@@ -256,7 +328,11 @@ function snapshot(): Snapshot {
       ttml_creator: true,
       volume_percent: volume,
     },
-    profile: { id: "web", display_name: "Lyssna", images: [] } as unknown as Profile,
+    profile: {
+      id: "web",
+      display_name: "Lyssna",
+      images: [],
+    } as unknown as Profile,
     native_ready: true,
     local_device_name: "Lyssna",
     lyrics: undefined,
@@ -331,6 +407,33 @@ async function invoke(command: string, args: any = {}) {
       return engine("onsets", [fileFor(args.audioId).id]);
     case "parse_lyric_file":
       return engine("parse", [args.filename, args.contents, args.durationMs]);
+    case "lyssna_account":
+      return account();
+    case "lyssna_sign_out":
+      await lyssna("/v1/auth/logout", {});
+      // The site's header reads this to show who is signed in.
+      try {
+        localStorage.setItem("lyssna.seen-user", "out");
+      } catch {}
+      emit({ type: "lyssna_account" });
+      return null;
+    case "genius_lyrics":
+      return genius(
+        `/v1/genius/lyrics?${new URLSearchParams(songQuery(args.track))}`,
+      );
+    case "genius_romanized": {
+      const found = await genius(
+        `/v1/genius/lyrics?${new URLSearchParams({ ...songQuery(args.track), romanized: "1" })}`,
+      );
+      if (!found?.text?.trim()) throw new Error(GENIUS_NOT_FOUND);
+      return found.text;
+    }
+    case "genius_align": {
+      const request = { ...(args.request ?? {}) };
+      if (!("genius_text" in request) && !("genius_id" in request))
+        Object.assign(request, songQuery(args.track));
+      return genius("/v1/genius/align", request);
+    }
     case "import_lyrics":
     case "source_lyrics":
     case "creator_record_soloist":
@@ -367,6 +470,8 @@ host.__TAURI_INTERNALS__ = {
     }),
   convertFileSrc: (path: string) => path,
 };
+
+export const accountChanged = () => emit({ type: "lyssna_account" });
 
 /** Opens the creator the way the app's menu does. */
 export function openCreator() {

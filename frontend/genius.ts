@@ -9,7 +9,9 @@ import {
 import type { Track } from "./types";
 
 /** What the app answers when no one is signed in to Lyssna. */
-export const GENIUS_SIGN_IN = "Sign in to Lyssna in Settings to use Genius";
+export const GENIUS_SIGN_IN = __LYSSNA_WEB__
+  ? "Sign in to Lyssna to use Genius"
+  : "Sign in to Lyssna in Settings to use Genius";
 
 export interface GeniusLyrics {
   song: { id: number; url: string; title: string; artist: string };

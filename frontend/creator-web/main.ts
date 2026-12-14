@@ -3,6 +3,7 @@ import "@fontsource/metropolis/latin-700.css";
 import "@fontsource/metropolis/latin-800.css";
 import { openCreator, prepare } from "./backend";
 import "./creator-web.css";
+import "./sign-in";
 
 const ACCEPT = ".mp3,.ogg,.oga,.opus,.flac,.wav,.m4a,.aac,.webm,audio/*";
 
@@ -45,9 +46,9 @@ const waitFor = <T>(find: () => T | null | undefined, ms = 15_000) =>
 const APP_ONLY = new Set([
   "Submit to Lyssna",
   "Use for this song",
-  "Genius",
   "Reset to source",
   "Start from current lyrics",
+  "Current lyrics",
   "Auto romanize",
   "Auto translate",
 ]);
@@ -57,7 +58,11 @@ function hideAppOnly() {
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     ".ttml-creator button:not([data-web-hidden])",
   ))
-    if (APP_ONLY.has(button.textContent?.trim() ?? "")) {
+    if (
+      [...APP_ONLY].some((label) =>
+        (button.textContent?.trim() ?? "").startsWith(label),
+      )
+    ) {
       button.dataset.webHidden = "";
       button.hidden = true;
     }
@@ -97,7 +102,9 @@ async function begin(file: File) {
     ),
   );
   await waitFor(() =>
-    document.querySelector<HTMLButtonElement>('button[aria-label="Load audio"]:not(:disabled)'),
+    document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Load audio"]:not(:disabled)',
+    ),
   );
   const files = new DataTransfer();
   files.items.add(file);
@@ -106,7 +113,11 @@ async function begin(file: File) {
   hideAppOnly();
   const watch = new MutationObserver(hideAppOnly);
   watch.observe(document.body, { childList: true, subtree: true });
-  watch.observe(document.head, { childList: true, subtree: true, characterData: true });
+  watch.observe(document.head, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
   start.remove();
 }
 

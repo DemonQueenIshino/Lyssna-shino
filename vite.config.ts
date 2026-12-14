@@ -10,6 +10,7 @@ export default defineConfig({
   root: "frontend",
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
+    __LYSSNA_WEB__: "false",
     __APP_PLATFORM__: JSON.stringify(
       process.env.TAURI_ENV_PLATFORM ?? process.platform,
     ),

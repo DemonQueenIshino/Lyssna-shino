@@ -17,8 +17,10 @@ import {
   Search,
   Settings2,
   Timer,
+  UserRound,
   X,
 } from "lucide-react";
+import { CreatorAccount } from "./creator-account";
 import { IS_MAC, MODIFIER } from "./platform";
 import { SettingRow, SettingsQuery, Toggle } from "./setting-row";
 import {
@@ -192,10 +194,7 @@ const editTips = (replayOnDoubleClick: boolean): [string, ReactNode][] => [
   ["Split a word into syllables", [<em key="t">type</em>, ...caps("|")]],
   ["Pick several words", modClick("words")],
   ["Pick several lines", modClick("a line")],
-  [
-    "Select every line",
-    [...caps(MODIFIER), plus, ...caps("A")],
-  ],
+  ["Select every line", [...caps(MODIFIER), plus, ...caps("A")]],
   ["Copy selected lines", [...caps(MODIFIER), plus, ...caps("C")]],
   ["Paste lines below the selection", [...caps(MODIFIER), plus, ...caps("V")]],
   ["Duplicate selected lines", [...caps(MODIFIER), plus, ...caps("D")]],
@@ -213,12 +212,20 @@ const comboRows = (rows: [string, ReactNode][]) =>
     </SettingRow>
   ));
 
-const TABS = [
-  ["Settings", Settings2],
-  ["Controls", Keyboard],
-] as const;
-type Tab = (typeof TABS)[number][0];
+type Tab = "Settings" | "Profile" | "Controls";
+// Only the website's creator signs in here; the app signs in from its Settings.
+const TABS: readonly (readonly [Tab, typeof Settings2])[] = __LYSSNA_WEB__
+  ? [
+      ["Settings", Settings2],
+      ["Profile", UserRound],
+      ["Controls", Keyboard],
+    ]
+  : [
+      ["Settings", Settings2],
+      ["Controls", Keyboard],
+    ];
 const ICONS = {
+  Account: UserRound,
   Timing: Timer,
   Experimental: FlaskConical,
   Layout: LayoutTemplate,
@@ -407,7 +414,10 @@ export function CreatorSettingsDialog({
       "Settings",
       "Layout",
       [
-        <SettingRow key="classic" label="Separate Lyrics, Sync and Preview tabs">
+        <SettingRow
+          key="classic"
+          label="Separate Lyrics, Sync and Preview tabs"
+        >
           <Toggle
             label="Separate Lyrics, Sync and Preview tabs"
             checked={classic}
@@ -431,6 +441,11 @@ export function CreatorSettingsDialog({
         </SettingRow>,
       ],
     ],
+    ...(__LYSSNA_WEB__
+      ? ([
+          ["Profile", "Account", [<CreatorAccount key="account" />]],
+        ] satisfies SettingsSection<Tab>[])
+      : []),
     ["Controls", "Timing", keyRows("Timing")],
     ["Controls", "Always", comboRows(FIXED_KEYS)],
     ["Controls", "Moving", keyRows("Moving")],

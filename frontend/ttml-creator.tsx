@@ -189,6 +189,7 @@ import {
 } from "./timing-assistance";
 import { createPortal } from "react-dom";
 import { rpc } from "./bridge";
+import { askSignIn } from "./sign-in-request";
 import {
   hasLyrics,
   MarkInstrumental,
@@ -1223,7 +1224,8 @@ export function TtmlCreator({
   const mainArtist = track?.artists[0]?.name ?? "";
   const needsSignIn = () => {
     if (!signedOut) return false;
-    notify(GENIUS_SIGN_IN, true);
+    if (__LYSSNA_WEB__) askSignIn();
+    else notify(GENIUS_SIGN_IN, true);
     return true;
   };
   const fromGenius = () => {
@@ -4223,7 +4225,9 @@ export function TtmlCreator({
                 </strong>
                 <small>
                   {signedOut
-                    ? "Sign in to Lyssna in Settings first"
+                    ? __LYSSNA_WEB__
+                      ? "Sign in to Lyssna first"
+                      : "Sign in to Lyssna in Settings first"
                     : "Plain lyrics without timing, by title and artist"}
                 </small>
               </button>
