@@ -1,14 +1,18 @@
 import "@fontsource/metropolis/latin-500.css";
 import "@fontsource/metropolis/latin-700.css";
+import "@fontsource/metropolis/latin-800.css";
 import { openCreator, prepare } from "./backend";
 import "./creator-web.css";
 
 const ACCEPT = ".mp3,.ogg,.oga,.opus,.flac,.wav,.m4a,.aac,.webm,audio/*";
 
+// The site's mark: the app's MicVocal on a green disc.
+const LOGO = `<svg viewBox="0 0 1 1" aria-hidden="true"><circle cx="0.5" cy="0.5" r="0.5" fill="#1ed760"/><g transform="translate(0.5 0.5) scale(${0.56 / 23}) translate(-13.41 -11.52)" fill="none" stroke="#000" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m11 7.601-5.994 8.19a1 1 0 0 0 .1 1.298l.817.818a1 1 0 0 0 1.314.087L15.09 12"/><path d="M16.5 21.174C15.5 20.5 14.372 20 13 20c-2.058 0-3.928 2.356-6 2-2.072-.356-2.775-3.369-1.5-4.5"/><circle cx="16" cy="7" r="5"/></g></svg>`;
+
 const start = document.createElement("main");
 start.className = "creator-start";
 start.innerHTML = `
-  <a class="creator-start-home" href="/">Lyssna</a>
+  <a class="creator-start-home" href="/" aria-label="Lyssna home">${LOGO}<span>Lyssna</span></a>
   <h1>TTML Creator</h1>
   <p>Time lyrics word by word against your own copy of a song, then save the .ttml file. The song stays on this computer; nothing is uploaded.</p>
   <label class="creator-start-drop">
@@ -47,7 +51,9 @@ const APP_ONLY = new Set([
   "Auto romanize",
   "Auto translate",
 ]);
+const TITLE = document.title;
 function hideAppOnly() {
+  if (document.title !== TITLE) document.title = TITLE;
   for (const button of document.querySelectorAll<HTMLButtonElement>(
     ".ttml-creator button:not([data-web-hidden])",
   ))
@@ -98,10 +104,9 @@ async function begin(file: File) {
   audio.files = files.files;
   audio.dispatchEvent(new Event("change", { bubbles: true }));
   hideAppOnly();
-  new MutationObserver(hideAppOnly).observe(document.body, {
-    childList: true,
-    subtree: true,
-  });
+  const watch = new MutationObserver(hideAppOnly);
+  watch.observe(document.body, { childList: true, subtree: true });
+  watch.observe(document.head, { childList: true, subtree: true, characterData: true });
   start.remove();
 }
 

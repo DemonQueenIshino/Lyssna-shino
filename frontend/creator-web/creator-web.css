@@ -17,10 +17,22 @@
   position: absolute;
   top: 28px;
   left: clamp(24px, 8vw, 120px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
   color: #f4f4f5;
-  font-weight: 700;
-  font-size: 18px;
+  font-weight: 800;
+  font-size: 20px;
+  letter-spacing: -0.02em;
   text-decoration: none;
+}
+.creator-start-home svg {
+  width: 28px;
+  height: 28px;
+}
+.creator-start-home span {
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
 }
 .creator-start h1 {
   margin: 0;
