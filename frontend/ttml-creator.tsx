@@ -3807,6 +3807,7 @@ export function TtmlCreator({
         track.uri.startsWith("ytm:track:"));
   const submit = async () => {
     if (!track || !submittable || submitting) return;
+    if (__LYSSNA_WEB__ && signedOut) return askSignIn();
     const submitted = current.current;
     setSubmitting(true);
     try {
@@ -3836,7 +3837,8 @@ export function TtmlCreator({
         latest.metadata === submitted.metadata
       ) {
         dismissDraft(track.uri);
-        onClose?.();
+        // The website has no player view to go back to.
+        if (!__LYSSNA_WEB__) onClose?.();
       }
     } catch (error) {
       notify(String(error), true);
@@ -4166,8 +4168,9 @@ export function TtmlCreator({
           }}
         >
           <span>
-            Lyssna knows songs by their ISRC, and this file's couldn't be found.
-            Paste its ISRC or the song's Spotify link to match it.
+            {__LYSSNA_WEB__
+              ? "To submit lyrics, match this file to its song: paste the song's ISRC or Spotify link."
+              : "Lyssna knows songs by their ISRC, and this file's couldn't be found. Paste its ISRC or the song's Spotify link to match it."}
           </span>
           <input
             type="text"

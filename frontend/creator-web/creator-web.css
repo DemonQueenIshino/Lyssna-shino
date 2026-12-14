@@ -115,7 +115,6 @@
 .library-panel,
 .library-resizer,
 .player-song button[title="Save to Liked Songs"],
-.ttml-isrc-match,
 .ttml-creator button[hidden],
 .player-extras > :not(.creator-extras-slot, .volume-button, .volume-range) {
   display: none !important;

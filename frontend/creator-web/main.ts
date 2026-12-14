@@ -44,7 +44,6 @@ const waitFor = <T>(find: () => T | null | undefined, ms = 15_000) =>
 // Parts of the creator that need the Lyssna app, an account, or a server
 // the browser can't reach.
 const APP_ONLY = new Set([
-  "Submit to Lyssna",
   "Use for this song",
   "Reset to source",
   "Start from current lyrics",

@@ -134,6 +134,7 @@ export async function prepare(file: File) {
   first = { bytes, loaded };
   const { durationMs } = await loaded;
   const name = file.name.replace(/\.[^.]+$/, "");
+  fileName = name;
   const split = name.match(/^(.+?)\s+-\s+(.+)$/);
   track = {
     uri: `spotify:local:::${encodeURIComponent(name)}:${Math.round(durationMs / 1000)}`,
@@ -181,6 +182,159 @@ async function genius(path: string, body?: unknown) {
   if (failed === 401 && failure?.error !== "invalid_key")
     throw new Error(GENIUS_SIGN_IN);
   throw new Error(failure?.message ?? `Lyssna answered ${failed}`);
+}
+
+type CatalogueTrack = {
+  spotify_id?: string | null;
+  title: string;
+  artists: string[];
+  album?: string | null;
+  duration_ms?: number | null;
+  cover_url?: string | null;
+  isrcs: string[];
+};
+
+// Lyssna files songs under their recording's ISRC; a file on the website
+// gets one when its visitor matches it to the song by ISRC or Spotify link.
+let matched: { uri: string; isrcs: string[] } | undefined;
+let fileName = "";
+const LENGTH_SLACK_MS = 2000;
+
+export function isrcOf(value: string) {
+  const code = value.replace(/[-\s]/g, "").toUpperCase();
+  return /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(code) ? code : undefined;
+}
+
+export function spotifyIdOf(value: string) {
+  const found =
+    /^spotify:track:([A-Za-z0-9]{22})$/.exec(value.trim()) ??
+    /open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\/([A-Za-z0-9]{22})/.exec(
+      value,
+    );
+  return found?.[1];
+}
+
+async function resolveTracks(query: string): Promise<CatalogueTrack[]> {
+  const found = await lyssna(
+    `/v1/tracks/resolve?${new URLSearchParams({ q: query })}`,
+  );
+  return found?.failed ? [] : (found?.tracks ?? []);
+}
+
+// The file has no tags to compare, so its length has to agree.
+const fitsLength = (item: CatalogueTrack, asked: Track) =>
+  item.duration_ms != null &&
+  Math.abs(item.duration_ms - asked.duration_ms) <= LENGTH_SLACK_MS;
+
+const isrcsOf = (items: CatalogueTrack[]) =>
+  [
+    ...new Set(items.flatMap((item) => item.isrcs.map(isrcOf).filter(Boolean))),
+  ] as string[];
+
+function adopt(asked: Track, song: CatalogueTrack, isrcs: string[]) {
+  matched = { uri: asked.uri, isrcs };
+  if (track?.uri !== asked.uri) return;
+  track = {
+    ...track,
+    name: song.title,
+    artists: song.artists.map((name) => ({ name }) as Track["artists"][number]),
+    album: {
+      ...track.album,
+      name: song.album ?? "",
+      images: song.cover_url ? [{ url: song.cover_url, width: 640 }] : [],
+    } as Track["album"],
+  };
+  report();
+}
+
+async function matchFile(asked: Track, value: string) {
+  const isrc = isrcOf(value);
+  const query = isrc ?? spotifyIdOf(value);
+  if (!query) throw new Error("Enter an ISRC or a Spotify song link");
+  const tracks = await resolveTracks(query);
+  const fitting = tracks.filter(
+    (item) =>
+      fitsLength(item, asked) &&
+      (!isrc || item.isrcs.some((code) => isrcOf(code) === isrc)),
+  );
+  const isrcs = isrcsOf(fitting);
+  if (!fitting.length || !isrcs.length)
+    throw new Error(
+      tracks.length
+        ? "That song's length doesn't match this file"
+        : "Lyssna couldn't find that song",
+    );
+  const primary = isrc ?? isrcs[0];
+  adopt(asked, fitting[0], [
+    primary,
+    ...isrcs.filter((code) => code !== primary),
+  ]);
+  return primary;
+}
+
+const comparable = (text: string) =>
+  text
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** Like the app's local files: a search by the file's name and length,
+ *  taken only when the results agree on one recording. Names like
+ *  "Site - Title - Artist" carry extra parts, so each tail is tried too. */
+async function autoMatch(asked: Track, fileName: string) {
+  const whole = comparable(fileName);
+  const parts = fileName.split(/\s+-\s+/);
+  for (let skip = 0; skip < parts.length; skip++) {
+    const query = parts.slice(skip).join(" ");
+    if (!query.trim()) continue;
+    const fitting = (await resolveTracks(query)).filter(
+      (item) =>
+        fitsLength(item, asked) &&
+        whole.includes(comparable(item.title)) &&
+        item.artists.some((name) => whole.includes(comparable(name))),
+    );
+    const isrcs = isrcsOf(fitting);
+    if (isrcs.length === 1) {
+      adopt(asked, fitting[0], isrcs);
+      return isrcs[0];
+    }
+    if (isrcs.length > 1) return null;
+  }
+  return null;
+}
+
+const SUBMIT_FAILURES: Record<string, string> = {
+  unverified: "Confirm your email on lyssna.org before submitting lyrics",
+  pending_exists: "This song already has lyrics waiting for review",
+  own_open_edit: "You already have an open submission for this song",
+  no_changes: "These lyrics match what Lyssna already has",
+  has_lyrics: "This song already has lyrics on Lyssna",
+  missing_isrc: "Lyssna could not verify the recording's ISRC",
+};
+
+async function submit(asked: Track, ttml?: string, authoredAt?: string) {
+  if (matched?.uri !== asked.uri)
+    throw new Error("Match this file to an ISRC before submitting lyrics");
+  const song = track?.uri === asked.uri ? track : asked;
+  const body: Record<string, unknown> = {
+    links: [{ platform: "isrc", external_id: matched.isrcs[0] }],
+    extra_isrcs: matched.isrcs,
+    title: song.name,
+    artists: song.artists.map((artist) => artist.name),
+    ...(song.album?.name ? { album: song.album.name } : {}),
+    ...(authoredAt ? { authored_at: authoredAt } : {}),
+    ...(ttml === undefined ? { instrumental: true } : { ttml }),
+  };
+  const sent = await lyssna("/v1/submissions", body);
+  if (!sent?.failed) return sent;
+  const { failed, failure } = sent;
+  if (failed === 401 && failure?.error !== "invalid_key")
+    throw new Error("Sign in to Lyssna to submit lyrics");
+  throw new Error(
+    SUBMIT_FAILURES[failure?.error] ??
+      failure?.message ??
+      `Lyssna answered ${failed}`,
+  );
 }
 
 function songQuery(asked?: Track) {
@@ -409,6 +563,15 @@ async function invoke(command: string, args: any = {}) {
       return engine("parse", [args.filename, args.contents, args.durationMs]);
     case "lyssna_account":
       return account();
+    case "local_track_isrc":
+      if (matched?.uri === args.track?.uri) return matched?.isrcs[0] ?? null;
+      return args.track?.is_local
+        ? autoMatch(args.track, fileName).catch(() => null)
+        : null;
+    case "local_match_isrc":
+      return matchFile(args.track, String(args.value ?? ""));
+    case "lyssna_submit":
+      return submit(args.track, args.ttml ?? undefined, args.authoredAt);
     case "lyssna_sign_out":
       await lyssna("/v1/auth/logout", {});
       // The site's header reads this to show who is signed in.
